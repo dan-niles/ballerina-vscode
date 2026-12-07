@@ -113,6 +113,7 @@ const PopupPanel = (props: PopupPanelProps) => {
                                 agentOrgName={machineState.artifactInfo?.agentOrgName}
                                 agentKind={machineState.artifactInfo?.agentKind}
                                 agentEvent={machineState.artifactInfo?.agentEvent}
+                                agentTask={machineState.artifactInfo?.agentTask}
                                 editTrigger={machineState.artifactInfo?.editTrigger}
                                 projectPath={location.projectPath}
                                 onClose={onClose}

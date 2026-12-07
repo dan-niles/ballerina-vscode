@@ -24,7 +24,7 @@ import { AssistView, TitleBar } from "../../../components/TitleBar";
 import { isBetaModule } from "../ComponentListView/componentListUtils";
 import { useRpcContext } from "@wso2/ballerina-rpc-client";
 import { FormField, FormImports, FormValues } from "@wso2/ballerina-side-panel";
-import { AgentEventChannel, AgentKind, DIRECTORY_MAP, EVENT_TYPE, FunctionModel, hasBlockingValidationErrors, isMcpModule, isSamePath, LineRange, ModelResolutionError, ModelResolutionIssue, ParameterModel, ProjectStructureArtifactResponse, PropertyModel, RecordTypeField, ServiceInitModel, ValidationResult } from "@wso2/ballerina-core";
+import { AgentEventChannel, AgentKind, AgentTask, agentTaskKey, DIRECTORY_MAP, EVENT_TYPE, FunctionModel, hasBlockingValidationErrors, isMcpModule, isSamePath, LineRange, ModelResolutionError, ModelResolutionIssue, ParameterModel, ProjectStructureArtifactResponse, PropertyModel, RecordTypeField, ServiceInitModel, ValidationResult } from "@wso2/ballerina-core";
 import { FormHeader } from "../../../components/FormHeader";
 import ArtifactForm from "../Forms/ArtifactForm";
 import { AgentEndpointFields, PromptContinuation } from "./Forms/AgentEndpointFields";
@@ -107,6 +107,7 @@ export interface ServiceCreationViewProps {
     agentOrgName?: string;
     agentKind?: AgentKind;
     agentEvent?: AgentEventChannel;
+    agentTask?: AgentTask;
     /** The listener of an existing trigger whose form is filled in for editing. */
     listenerName?: string;
     /** Called instead of showing the error card when the form cannot load. */
@@ -274,7 +275,7 @@ function PackagePullingStatus({ status, isLocalRepository, packageName, upgradeI
 export function ServiceCreationView(props: ServiceCreationViewProps) {
 
     const { projectPath, orgName, packageName, moduleName, version, isLocalRepository,
-        agentName, agentOrgName, agentKind, agentEvent, listenerName, onLoadError, isPopup, onCreated,
+        agentName, agentOrgName, agentKind, agentEvent, agentTask, listenerName, onLoadError, isPopup, onCreated,
         defaultValues, collectEndpointShape, fieldAddons } = props;
     const { rpcClient } = useRpcContext();
 
@@ -307,7 +308,8 @@ export function ServiceCreationView(props: ServiceCreationViewProps) {
                     filePath: "", orgName: orgName, pkgName: packageName, moduleName: moduleName,
                     listenerName: listenerName ?? "", version: version, isLocalRepository: isLocalRepository,
                     agentName: agentName, agentOrgName: agentOrgName, agentKind: agentKind,
-                    eventChannel: agentEvent?.name, eventResponse: agentEvent?.response
+                    eventChannel: agentEvent?.name, eventResponse: agentEvent?.response,
+                    agentTask: agentTask && agentTaskKey(agentTask)
                 });
 
             let timer: ReturnType<typeof setTimeout> | null = null;
@@ -414,6 +416,34 @@ export function ServiceCreationView(props: ServiceCreationViewProps) {
         }
     }, [model]);
 
+// The slot right after a field: the form counts the fields it shows (not advanced, not hidden, not a view).
+function slotAfter(fields: FormField[], key: string): number {
+    const position = [...fields]
+        .sort((a, b) => (b.groupNo ?? 0) - (a.groupNo ?? 0))
+        .filter((field) => field.type !== "VIEW" && !field.advanced && !field.hidden)
+        .findIndex((field) => field.key === key);
+    return position < 0 ? Infinity : position + 1;
+}
+
+// The complete endpoint of a human task, or the decision endpoint of a review, with the payload a person submits.
+function seedTaskEndpoint(shaped: FunctionModel, task: AgentTask): FunctionModel {
+    const review = task.kind === "review";
+    const seeded = seedAgentEndpoint({
+        ...shaped,
+        name: { ...shaped.name, value: review ? "reviews/[string reviewId]/decision" : "tasks/[string taskId]/complete" },
+    });
+    return {
+        ...seeded,
+        parameters: (seeded.parameters ?? []).map((parameter) => parameter.httpParamType === "PAYLOAD"
+            ? {
+                ...parameter,
+                name: { ...parameter.name, value: "decision" },
+                type: { ...parameter.type, value: review ? "management:ReviewDecision" : task.completionType || "json" },
+            }
+            : parameter),
+    };
+}
+
 function seedAgentEndpoint(shaped: FunctionModel, event?: AgentEventChannel): FunctionModel {
     let seeded = { ...shaped };
     if (seeded.name && !seeded.name.value) {
@@ -481,7 +511,8 @@ function withEventResponse(seeded: FunctionModel, event: AgentEventChannel): Fun
             .getHttpResourceModel({ type: "http", functionName: "resource" })
             .then((res) => {
                 if (isMountedRef.current && res?.function) {
-                    setEndpointModel(seedAgentEndpoint(res.function, agentEvent));
+                    setEndpointModel(agentTask ? seedTaskEndpoint(res.function, agentTask)
+                        : seedAgentEndpoint(res.function, agentEvent));
                 }
             });
     }, [collectEndpointShape, endpointModel]);
@@ -626,25 +657,24 @@ function withEventResponse(seeded: FunctionModel, event: AgentEventChannel): Fun
                         model={endpointModel}
                         onChange={setEndpointModel}
                         onError={setEndpointHasErrors}
+                        hideResponses={agentKind === "durable" && (!agentEvent || Boolean(agentTask))}
                     />,
                     index: 1
                 },
-                ...(agentEvent ? [] : [{ component: <PromptContinuation model={endpointModel} />, index: Infinity }])
+                ...(agentEvent || agentTask ? [] : [{ component: <PromptContinuation model={endpointModel} />,
+                    index: slotAfter(visibleFormFields, INSTRUCTIONS_KEY) }])
             ]
             : undefined,
-        [collectEndpointShape, endpointModel, existingResources, agentEvent]
+        [collectEndpointShape, endpointModel, existingResources, agentEvent, agentTask, agentKind, visibleFormFields]
     );
 
-    const addonSlots = useMemo(() => {
-        // The form counts the fields it shows (not advanced, not hidden, not a view), in this order.
-        const shown = [...visibleFormFields]
-            .sort((a, b) => (b.groupNo ?? 0) - (a.groupNo ?? 0))
-            .filter((field) => field.type !== "VIEW" && !field.advanced && !field.hidden);
-        return Object.entries(fieldAddons ?? {}).flatMap(([key, component]) => {
-            const position = shown.findIndex((field) => field.key === key);
-            return position < 0 ? [] : [{ component, index: position + 1 }];
-        });
-    }, [fieldAddons, visibleFormFields]);
+    const addonSlots = useMemo(
+        () => Object.entries(fieldAddons ?? {}).flatMap(([key, component]) => {
+            const index = slotAfter(visibleFormFields, key);
+            return index === Infinity ? [] : [{ component, index }];
+        }),
+        [fieldAddons, visibleFormFields]
+    );
 
     const injectedSlots = [...(endpointSlots ?? []), ...addonSlots];
 

@@ -2056,6 +2056,15 @@ public class AgentTriggerGenerationTest {
     }
 
     @Test
+    public void testEventTriggerOnAOneWayChannelRepliesWithTheEndpointsStatus() {
+        String src = generateForEvent("shipping", null, eventEndpoint("[string instanceId]/shipping",
+                List.of(param("PAYLOAD", "string", "payload")), "201", ""));
+
+        Assert.assertTrue(src.contains("http:Created {"), src);
+        Assert.assertTrue(src.contains("return <http:Created>{};"), src);
+    }
+
+    @Test
     public void testEventTriggerFormCarriesTheChannelAndAsksForNoInstructions() {
         ServiceInitModel form = new AgentTriggerServiceBuilder().getServiceInitModel(eventContext("chat", "string"));
 
@@ -2153,5 +2162,404 @@ public class AgentTriggerGenerationTest {
                 "a typed agent's run is a plain method whatever its org");
         Assert.assertTrue(voiceService("clientAgent", "ballerina", new AgentRunShape(true, AgentRunShape.Answer.TEXT,
                 "string", true, Map.of())).contains("clientAgent->run("));
+    }
+
+    private static GetServiceInitModelContext durableStartContext() {
+        return new GetServiceInitModelContext("ballerina", "http", "http", "1.0.0", null, null, null, false,
+                "claimAgent", null, "durable");
+    }
+
+    /** A durable start trigger's form, with the Instance ID and Respond With choices picked by index. */
+    private ServiceInitModel durableStartForm(Function shaped, int instanceChoice, int respondChoice,
+                                              Map<String, String> values) {
+        ServiceInitModel form = new AgentTriggerServiceBuilder().getServiceInitModel(durableStartContext());
+        form.getProperties().get("basePath").setValue("/claims");
+        form.setResource(shaped);
+        pick(form.getProperties().get("instanceId"), instanceChoice);
+        pick(form.getProperties().get("respondWith"), respondChoice);
+        values.forEach((key, value) -> findField(form.getProperties(), key).setValue(value));
+        return form;
+    }
+
+    private static void pick(Value choiceField, int index) {
+        for (int i = 0; i < choiceField.getChoices().size(); i++) {
+            choiceField.getChoices().get(i).setEnabled(i == index);
+        }
+    }
+
+    private static Value findField(Map<String, Value> properties, String key) {
+        if (properties.containsKey(key)) {
+            return properties.get(key);
+        }
+        return properties.values().stream()
+                .filter(field -> field.getChoices() != null)
+                .flatMap(field -> field.getChoices().stream())
+                .filter(choice -> choice.getProperties() != null && choice.getProperties().containsKey(key))
+                .map(choice -> choice.getProperties().get(key))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("No field " + key));
+    }
+
+    private String generateDurableStart(ServiceInitModel form, String existingSource) {
+        return render(AgentTriggerServiceBuilder.buildEdits(form, null, channel("ballerina", "http"),
+                rootOf(existingSource), "main.bal"));
+    }
+
+    private static Function startEndpoint(String path, List<Parameter> parameters) {
+        return eventEndpoint(path, parameters, "202", "");
+    }
+
+    @Test
+    public void testDurableStartFormAsksForTheInstanceIdAndResponse() {
+        ServiceInitModel form = new AgentTriggerServiceBuilder().getServiceInitModel(durableStartContext());
+
+        Assert.assertEquals(form.getProperties().get("instanceId").getChoices().size(), 2);
+        Assert.assertEquals(form.getProperties().get("respondWith").getChoices().size(), 2);
+        Assert.assertEquals(form.getProperties().get("addStatusEndpoint").getValue(), "true");
+        Assert.assertEquals(form.getProperties().get("addCancelEndpoint").getValue(), "false");
+        Assert.assertNotNull(form.getProperties().get("instructions"), "the run still takes the user's instructions");
+    }
+
+    @Test
+    public void testDurableStartDefaultsAddStatusAndResultEndpoints() {
+        String src = generateDurableStart(durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 0, 0, Map.of()), "\n");
+
+        Assert.assertTrue(src.contains("string result = check claimAgent.run(string `"), src);
+        Assert.assertTrue(src.contains("returns http:Accepted|error {"), src);
+        Assert.assertTrue(src.contains("return <http:Accepted>{body: {instanceId: result}};"), src);
+        Assert.assertTrue(src.contains("resource function get [string instanceId]() returns json|http:NotFound|error"),
+                "the status endpoint sits under the start path: " + src);
+        Assert.assertTrue(src.contains("claimAgent.getStatus(instanceId)"), src);
+        Assert.assertTrue(src.contains("resource function get [string instanceId]/result()"), src);
+        Assert.assertTrue(src.contains("import ballerina/workflow;"), "the read endpoints name workflow types: " + src);
+        Assert.assertFalse(src.contains("response mapping not implemented"), src);
+        Assert.assertFalse(src.contains("cancelWorkflow"), "cancel is off by default: " + src);
+    }
+
+    @Test
+    public void testDurableStartReadsTheInstanceIdFromAQueryParameter() {
+        String src = generateDurableStart(durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 1, 0,
+                Map.of("addStatusEndpoint", "false", "addResultEndpoint", "false")), "\n");
+
+        Assert.assertTrue(src.contains("resource function post .(@http:Payload string payload, string instanceId)"),
+                "a missing query parameter is added to the signature: " + src);
+        Assert.assertTrue(src.contains("string|error result = claimAgent.runWithId(instanceId, string `"), src);
+        Assert.assertTrue(src.contains("if result is workflow:InstanceAlreadyExistsError {"), src);
+        Assert.assertTrue(src.contains("returns http:Accepted|http:Conflict|error"), src);
+        Assert.assertTrue(src.contains("return <http:Accepted>{body: {instanceId: check result}};"), src);
+    }
+
+    @Test
+    public void testDurableStartJoinsARunningInstanceWhenAsked() {
+        String src = generateDurableStart(durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 1, 0,
+                Map.of("ifRunning", "Use the Running Instance", "addStatusEndpoint", "false",
+                        "addResultEndpoint", "false")), "\n");
+
+        Assert.assertTrue(src.contains(", ifRunning = workflow:USE_EXISTING);"), src);
+        Assert.assertFalse(src.contains("http:Conflict"), "joining never conflicts: " + src);
+    }
+
+    @Test
+    public void testDurableStartReadsTheInstanceIdFromAHeader() {
+        String src = generateDurableStart(durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 1, 0,
+                Map.of("instanceIdSource", "Header", "instanceIdName", "x-claim-id",
+                        "addStatusEndpoint", "false", "addResultEndpoint", "false")), "\n");
+
+        Assert.assertTrue(src.contains("@http:Header {name: \"x-claim-id\"} string xClaimId"), src);
+        Assert.assertTrue(src.contains("claimAgent.runWithId(xClaimId, "), src);
+    }
+
+    @Test
+    public void testDurableStartReadsTheInstanceIdFromAPayloadField() {
+        String src = generateDurableStart(durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "ExpenseClaim", "claim"))), 1, 0,
+                Map.of("instanceIdSource", "Payload Field", "instanceIdName", "claimId",
+                        "addStatusEndpoint", "false", "addResultEndpoint", "false")), "\n");
+
+        Assert.assertTrue(src.contains("claimAgent.runWithId(claim.claimId.toString(), "), src);
+    }
+
+    @Test
+    public void testDurableStartRefusesAPayloadFieldOfAScalarPayload() {
+        GenerationRefusedException thrown = Assert.expectThrows(GenerationRefusedException.class,
+                () -> generateDurableStart(durableStartForm(startEndpoint(".",
+                        List.of(param("PAYLOAD", "string", "payload"))), 1, 0,
+                        Map.of("instanceIdSource", "Payload Field", "instanceIdName", "claimId")), "\n"));
+
+        Assert.assertTrue(thrown.getMessage().contains("record payload type"), thrown.getMessage());
+    }
+
+    @Test
+    public void testDurableStartWithTheIdInThePathServesStatusOnThatPath() {
+        String src = generateDurableStart(durableStartForm(startEndpoint("[string claimId]",
+                List.of(param("PAYLOAD", "string", "payload"))), 1, 0,
+                Map.of("instanceIdSource", "Path Parameter", "instanceIdName", "claimId",
+                        "addCancelEndpoint", "true")), "\n");
+
+        Assert.assertTrue(src.contains("resource function post [string claimId](@http:Payload string payload)"), src);
+        Assert.assertTrue(src.contains("resource function get [string claimId]() returns"), src);
+        Assert.assertTrue(src.contains("resource function get [string claimId]/result() returns"), src);
+        Assert.assertTrue(src.contains("resource function delete [string claimId]() returns http:Accepted|error"), src);
+        Assert.assertTrue(src.contains("check management:cancelWorkflow(claimId, \"\");"), src);
+        Assert.assertTrue(src.contains("import ballerina/workflow.management;"), src);
+    }
+
+    @Test
+    public void testDurableStartRefusesAMissingPathParameter() {
+        GenerationRefusedException thrown = Assert.expectThrows(GenerationRefusedException.class,
+                () -> generateDurableStart(durableStartForm(startEndpoint(".",
+                        List.of(param("PAYLOAD", "string", "payload"))), 1, 0,
+                        Map.of("instanceIdSource", "Path Parameter", "instanceIdName", "claimId")), "\n"));
+
+        Assert.assertTrue(thrown.getMessage().contains("[string claimId]"), thrown.getMessage());
+    }
+
+    @Test
+    public void testDurableStartCanWaitForTheResult() {
+        String src = generateDurableStart(durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 0, 1,
+                Map.of("resultTimeout", "45", "addStatusEndpoint", "false", "addResultEndpoint", "false")), "\n");
+
+        Assert.assertTrue(src.contains("returns json|http:Accepted|error {"), src);
+        Assert.assertTrue(src.contains("string started = check claimAgent.run("), src);
+        Assert.assertTrue(src.contains("claimAgent.waitForResult(started, timeout = {seconds: 45});"), src);
+        Assert.assertTrue(src.contains("if answer is workflow:WorkflowInProgressError {"), src);
+    }
+
+    @Test
+    public void testDurableStartPassesThePayloadAsTheDeclaredInput() {
+        String agent = """
+                import ballerina/workflow;
+
+                final workflow:DurableAgent claimAgent = check new ({
+                    systemPrompt: {role: string `Claims`, instructions: string `File claims.`},
+                    model: provider,
+                    inputType: ExpenseClaim
+                });
+                """;
+        ServiceInitModel form = durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "ExpenseClaim", "claim"))), 0, 0,
+                Map.of("instructions", "Review the claim.", "addStatusEndpoint", "false",
+                        "addResultEndpoint", "false"));
+        String src = generateDurableStart(form, agent);
+
+        Assert.assertTrue(src.contains("claimAgent.run(string `Review the claim.`, claim.toJson())"),
+                "the payload goes as the typed input, not into the prompt: " + src);
+    }
+
+    @Test
+    public void testDurableStartRefusesAStatusEndpointTheServiceAlreadyHas() {
+        String existing = """
+                listener http:Listener httpListener = new (9090);
+
+                service /claims on httpListener {
+
+                    resource function get [string instanceId]() returns string {
+                        return "x";
+                    }
+                }
+                """;
+        ServiceInitModel form = durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 0, 0, Map.of());
+        form.addProperty(ServiceInitModel.KEY_EXISTING_SERVICE,
+                new Value.ValueBuilder().enabled(true).value("/claims").build());
+
+        GenerationRefusedException thrown = Assert.expectThrows(GenerationRefusedException.class,
+                () -> generateDurableStart(form, existing));
+        Assert.assertTrue(thrown.getMessage().contains("get [string instanceId]"), thrown.getMessage());
+    }
+
+    @Test
+    public void testEventTriggerReadsTheInstanceIdFromAHeader() {
+        ServiceInitModel form = eventForm("bill", null, eventEndpoint("bill",
+                List.of(param("PAYLOAD", "string", "payload")), "202", ""));
+        form.getProperties().get("instanceIdSource").setValue("Header");
+        form.getProperties().get("instanceIdName").setValue("x-claim-id");
+        String src = render(AgentTriggerServiceBuilder.buildEdits(form, null, channel("ballerina", "http"),
+                rootOf("\n"), "main.bal"));
+
+        Assert.assertTrue(src.contains("@http:Header {name: \"x-claim-id\"} string xClaimId"), src);
+        Assert.assertTrue(src.contains("claimAgent.sendData(xClaimId, \"bill\", payload);"), src);
+    }
+
+    @Test
+    public void testDurableStartTakesTheIdNameAsTheFormQuotesIt() {
+        String src = generateDurableStart(durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 1, 0,
+                Map.of("instanceIdName", "\"claimId\"", "addStatusEndpoint", "false", "addResultEndpoint", "false")),
+                "\n");
+
+        Assert.assertTrue(src.contains("(@http:Payload string payload, string claimId)"), src);
+        Assert.assertTrue(src.contains("claimAgent.runWithId(claimId, "), src);
+    }
+
+    @Test
+    public void testDurableStartKeepsTheMultiLinePromptUnindented() {
+        String src = generateDurableStart(durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 0, 0,
+                Map.of("addStatusEndpoint", "false", "addResultEndpoint", "false")), "\n");
+
+        Assert.assertTrue(src.contains("Answer the request.\n\nRequest payload:\n${payload}`"),
+                "the prompt's lines are text, not code, so indenting the resource must not change them: " + src);
+    }
+
+    @Test
+    public void testDurableStartWaitsWithAnIdParameterNamedInstanceId() {
+        String src = generateDurableStart(durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 1, 1,
+                Map.of("addStatusEndpoint", "false", "addResultEndpoint", "false")), "\n");
+
+        Assert.assertFalse(src.contains("string instanceId ="), "the ID parameter must not be redeclared: " + src);
+        Assert.assertTrue(src.contains("string started = check result;"), src);
+    }
+
+    private ServiceInitModel taskForm(String agentTask, Function shaped) {
+        ServiceInitModel form = new AgentTriggerServiceBuilder().getServiceInitModel(new GetServiceInitModelContext(
+                "ballerina", "http", "http", "1.0.0", null, null, null, false, "claimAgent", null, "durable", null,
+                null, null, agentTask));
+        form.getProperties().get("basePath").setValue("/claims");
+        form.setResource(shaped);
+        return form;
+    }
+
+    @Test
+    public void testHumanTaskTriggerFormAsksForTheRoleHeaderAndListEndpoint() {
+        ServiceInitModel form = taskForm("humanTask:managerApproval", null);
+
+        Assert.assertEquals(form.getProperties().get("agentTask").getValue(), "humanTask:managerApproval");
+        Assert.assertEquals(form.getProperties().get("callerRoleHeader").getValue(), "x-user-role");
+        Assert.assertEquals(form.getProperties().get("addListEndpoint").getValue(), "true");
+        Assert.assertNull(form.getProperties().get("instructions"), "completing a task prompts nothing");
+        Assert.assertNull(form.getProperties().get("instanceId"), "a task trigger starts no run");
+    }
+
+    @Test
+    public void testHumanTaskTriggerCompletesOnlyThatTaskOfTheAgent() {
+        String src = generateDurableStart(taskForm("humanTask:managerApproval", eventEndpoint(
+                "tasks/[string taskId]/complete", List.of(param("PAYLOAD", "json", "decision")), "200", "")), "\n");
+
+        Assert.assertTrue(src.contains("resource function post tasks/[string taskId]/complete(@http:Payload json "
+                + "decision, @http:Header {name: \"x-user-role\"} string callerRole)"), src);
+        Assert.assertTrue(src.contains("management:HumanTaskInfo|error task = management:getHumanTaskInfo(taskId);"),
+                src);
+        Assert.assertTrue(src.contains("task.taskName != \"claimAgent.managerApproval\""), src);
+        Assert.assertTrue(src.contains("claimAgent.getStatus(task.parentWorkflowId) is workflow:InstanceNotFoundError"),
+                "a task of another agent is not this endpoint's to complete: " + src);
+        Assert.assertTrue(src.contains("management:completeHumanTask(taskId, decision, [callerRole]);"), src);
+        Assert.assertTrue(src.contains("management:ACCESS_DENIED => {"), src);
+        Assert.assertTrue(src.contains("resource function get [string instanceId]/tasks() returns string[]|"
+                + "http:NotFound|error"), src);
+        Assert.assertTrue(src.contains("where item.taskName == \"claimAgent.managerApproval\""), src);
+        Assert.assertTrue(src.contains("import ballerina/workflow;"), src);
+        Assert.assertTrue(src.contains("import ballerina/workflow.management;"), src);
+    }
+
+    @Test
+    public void testReviewTriggerDecidesOnlyThatToolsReviews() {
+        ServiceInitModel form = taskForm("review:issueRefund", null);
+        form.getProperties().get("callerRoleHeader").setValue("\"x-role\"");
+        String src = generateDurableStart(form, "\n");
+
+        Assert.assertTrue(src.contains("resource function post reviews/[string reviewId]/decision(@http:Payload "
+                + "management:ReviewDecision decision, @http:Header {name: \"x-role\"} string callerRole)"), src);
+        Assert.assertTrue(src.contains("review.activityName != \"claimAgent.issueRefund\""), src);
+        Assert.assertTrue(src.contains("management:completeReviewActivity(reviewId, decision, [callerRole]);"), src);
+        Assert.assertTrue(src.contains("resource function get [string instanceId]/reviews()"), src);
+        Assert.assertTrue(src.contains("select item.taskId;"), src);
+    }
+
+    @Test
+    public void testHumanTaskTriggerCanSkipTheListEndpoint() {
+        ServiceInitModel form = taskForm("humanTask:managerApproval", null);
+        form.getProperties().get("addListEndpoint").setValue("false");
+        String src = generateDurableStart(form, "\n");
+
+        Assert.assertFalse(src.contains("/tasks()"), src);
+    }
+
+    @Test
+    public void testHumanTaskTriggerRefusesAPathWithoutATaskId() {
+        GenerationRefusedException thrown = Assert.expectThrows(GenerationRefusedException.class,
+                () -> generateDurableStart(taskForm("humanTask:managerApproval", eventEndpoint("complete",
+                        List.of(param("PAYLOAD", "json", "decision")), "200", "")), "\n"));
+
+        Assert.assertTrue(thrown.getMessage().contains("[string taskId]"), thrown.getMessage());
+    }
+
+    private static final String CLAIM_RECORD = "type ExpenseClaim record {\n    string claimId;\n    string? ref;\n"
+            + "    string note?;\n};\n";
+
+    private String generateFromRequest(String path, List<Parameter> parameters, String source, String name,
+                                       String existingSource) {
+        return generateDurableStart(durableStartForm(startEndpoint(path, parameters), 1, 0,
+                Map.of("instanceIdSource", source, "instanceIdName", name, "addCancelEndpoint", "true")),
+                existingSource);
+    }
+
+    private GenerationRefusedException refusedFromRequest(String path, List<Parameter> parameters, String source,
+                                                          String name) {
+        return Assert.expectThrows(GenerationRefusedException.class,
+                () -> generateFromRequest(path, parameters, source, name, CLAIM_RECORD));
+    }
+
+    @Test
+    public void testDurableStartConvertsANonStringIdToAString() {
+        String path = generateFromRequest("[int claimId]", List.of(param("PAYLOAD", "string", "payload")),
+                "Path Parameter", "claimId", "\n");
+        String header = generateFromRequest(".", List.of(param("PAYLOAD", "string", "payload"),
+                param("HEADER", "int", "xClaimId")), "Header", "x-claim-id", "\n");
+
+        Assert.assertTrue(path.contains("claimAgent.runWithId(claimId.toString(), "), path);
+        Assert.assertTrue(path.contains("claimAgent.getStatus(claimId.toString())"), path);
+        Assert.assertTrue(path.contains("management:cancelWorkflow(claimId.toString(), \"\")"), path);
+        Assert.assertTrue(header.contains("claimAgent.runWithId(xClaimId.toString(), "), header);
+    }
+
+    @Test
+    public void testDurableStartEscapesAQueryNameThatIsNotAnIdentifier() {
+        String hyphen = generateFromRequest(".", List.of(param("PAYLOAD", "string", "payload")),
+                "Query Parameter", "claim-id", "\n");
+        String keyword = generateFromRequest(".", List.of(param("PAYLOAD", "string", "payload")),
+                "Query Parameter", "type", "\n");
+
+        Assert.assertTrue(hyphen.contains("string claim\\-id)"), hyphen);
+        Assert.assertTrue(hyphen.contains("claimAgent.runWithId(claim\\-id, "), hyphen);
+        Assert.assertTrue(keyword.contains("string 'type)"), keyword);
+    }
+
+    @Test
+    public void testDurableStartRefusesAnOptionalId() {
+        GenerationRefusedException query = refusedFromRequest(".", List.of(param("PAYLOAD", "string", "payload"),
+                param("QUERY", "string?", "claimId")), "Query Parameter", "claimId");
+        GenerationRefusedException optional = refusedFromRequest(".",
+                List.of(param("PAYLOAD", "ExpenseClaim", "claim")), "Payload Field", "ref");
+        GenerationRefusedException absent = refusedFromRequest(".",
+                List.of(param("PAYLOAD", "ExpenseClaim", "claim")), "Payload Field", "note");
+
+        Assert.assertEquals(query.toValidationResult().propertyPath(), "instanceId.choices.1.instanceIdName");
+        Assert.assertTrue(query.getMessage().contains("must always be present"), query.getMessage());
+        Assert.assertTrue(optional.getMessage().contains("claim.ref"), optional.getMessage());
+        Assert.assertTrue(absent.getMessage().contains("claim.note"), absent.getMessage());
+    }
+
+    @Test
+    public void testDurableStartRefusesAFieldThePayloadRecordLacks() {
+        GenerationRefusedException refused = refusedFromRequest(".",
+                List.of(param("PAYLOAD", "ExpenseClaim", "claim")), "Payload Field", "nope");
+
+        Assert.assertEquals(refused.toValidationResult().propertyPath(), "instanceId.choices.1.instanceIdName");
+        Assert.assertEquals(refused.getMessage(), "ExpenseClaim has no field named nope.");
+    }
+
+    @Test
+    public void testDurableStartReadsAStringFieldOfAModuleRecordAsIs() {
+        String src = generateFromRequest(".", List.of(param("PAYLOAD", "ExpenseClaim", "claim")), "Payload Field",
+                "claimId", CLAIM_RECORD);
+
+        Assert.assertTrue(src.contains("claimAgent.runWithId(claim.claimId, "), src);
     }
 }

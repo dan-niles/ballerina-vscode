@@ -1689,6 +1689,7 @@ export interface ServiceModelRequest {
     agentKind?: string;
     eventChannel?: string;
     eventResponse?: string;
+    agentTask?: string;
 }
 export interface ServiceModelResponse {
     service: ServiceModel;

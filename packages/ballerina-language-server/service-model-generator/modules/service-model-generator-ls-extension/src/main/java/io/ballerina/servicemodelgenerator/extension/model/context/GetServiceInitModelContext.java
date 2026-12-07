@@ -41,13 +41,24 @@ import io.ballerina.servicemodelgenerator.extension.builder.service.agent.AgentT
  * @param eventChannel      the data-event channel an event trigger sends on, or {@code null}
  * @param eventResponse     the declared type of an event trigger's response, or {@code null}
  * @param listenerName      the listener of an existing trigger whose form is filled in for editing, or {@code null}
+ * @param agentTask         the human task or tool review a task trigger completes ({@code humanTask:NAME} or
+ *                          {@code review:NAME}), or {@code null}
  * @since 1.3.0
  */
 public record GetServiceInitModelContext(String orgName, String packageName, String moduleName, String version,
                                          Project project, SemanticModel semanticModel, Document document,
                                          boolean isLocalRepository, String agentName, String agentOrgName,
                                          String agentKind, String eventChannel, String eventResponse,
-                                         String listenerName) {
+                                         String listenerName, String agentTask) {
+
+    public GetServiceInitModelContext(String orgName, String packageName, String moduleName, String version,
+                                      Project project, SemanticModel semanticModel, Document document,
+                                      boolean isLocalRepository, String agentName, String agentOrgName,
+                                      String agentKind, String eventChannel, String eventResponse,
+                                      String listenerName) {
+        this(orgName, packageName, moduleName, version, project, semanticModel, document, isLocalRepository,
+                agentName, agentOrgName, agentKind, eventChannel, eventResponse, listenerName, null);
+    }
 
     public GetServiceInitModelContext(String orgName, String packageName, String moduleName, String version,
                                       Project project, SemanticModel semanticModel, Document document,
@@ -70,6 +81,11 @@ public record GetServiceInitModelContext(String orgName, String packageName, Str
                                       boolean isLocalRepository, String agentName, String agentOrgName) {
         this(orgName, packageName, moduleName, version, project, semanticModel, document, isLocalRepository,
                 agentName, agentOrgName, null);
+    }
+
+    /** Whether the trigger completes a durable agent's human task or tool review rather than starting a run. */
+    public boolean isTaskTrigger() {
+        return AgentTriggerContext.DURABLE_KIND.equals(agentKind) && agentTask != null && !agentTask.isBlank();
     }
 
     public boolean isEventTrigger() {

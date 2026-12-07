@@ -137,6 +137,12 @@ public class IntermediateModel {
         protected final Set<String> invalidWorkflowSendData = new HashSet<>();
         protected final Set<String> allDependentInvalidWorkflowSendData = new HashSet<>();
         protected final List<AgentCall> agentCalls = new ArrayList<>();
+        // Evidence that the function completes a durable agent's human task or tool review: the agents whose
+        // methods it calls, the workflow.management APIs it calls, and the names it compares a task with.
+        protected final Set<String> calledAgents = new HashSet<>();
+        protected final Set<String> taskApis = new HashSet<>();
+        protected final Set<String> comparedTaskNames = new HashSet<>();
+        protected final Set<String> comparedActivityNames = new HashSet<>();
         // Calls to local functions and to this service's own methods, in source order with the agent calls,
         // so a helper's agent calls can be spliced in where the helper was called.
         protected final List<HelperCall> helperCalls = new ArrayList<>();

@@ -44,9 +44,17 @@ import { ServiceCreationView } from '../ServiceDesigner/ServiceCreationView';
 import { A2aServerForm } from './A2aServerForm';
 import { AgentScopeProvider, scopeOf, useModuleAgent } from "./agentScope";
 import { openServiceConfiguration } from "./utils";
-import { AgentEventChannel, AgentKind } from "@wso2/ballerina-core";
+import { AgentEventChannel, AgentKind, AgentTask } from "@wso2/ballerina-core";
 
-const subtitleFor = (agentName: string, channel: CentralChannel | null, agentEvent?: AgentEventChannel) => {
+const taskSubtitle = (agentName: string, task: AgentTask) => task.kind === "review"
+    ? `Configure the endpoint that decides ${task.name} reviews of a running ${agentName} instance`
+    : `Configure the endpoint that completes ${task.name} tasks of a running ${agentName} instance`;
+
+const subtitleFor = (agentName: string, channel: CentralChannel | null, agentEvent?: AgentEventChannel,
+    agentTask?: AgentTask) => {
+    if (agentTask) {
+        return taskSubtitle(agentName, agentTask);
+    }
     if (agentEvent) {
         return channel
             ? `Configure the endpoint that will deliver ${agentEvent.name} data to a running ${agentName} instance`
@@ -62,6 +70,8 @@ export interface AddAgentTriggerPopupProps {
     agentOrgName?: string;
     agentKind?: AgentKind;
     agentEvent?: AgentEventChannel;
+    // A human task or review trigger is served over HTTP only, so the popup opens on the HTTP form.
+    agentTask?: AgentTask;
     /** Opens the Schedule form filled from this trigger, to edit it. */
     editTrigger?: AgentTriggerEdit;
     projectPath?: string;
@@ -177,7 +187,7 @@ const channelIcon = (channel: ServiceModel) =>
         : getIntegrationIcon(channel);
 
 export function AddAgentTriggerPopup(props: AddAgentTriggerPopupProps) {
-    const { agentName, agentOrgName, agentKind, agentEvent, editTrigger, projectPath, onClose } = props;
+    const { agentName, agentOrgName, agentKind, agentEvent, agentTask, editTrigger, projectPath, onClose } = props;
     const triggerListener = editTrigger?.listenerName;
     const { rpcClient } = useRpcContext();
     const agent = useModuleAgent(agentName, agentKind === "durable");
@@ -234,6 +244,16 @@ export function AddAgentTriggerPopup(props: AddAgentTriggerPopupProps) {
         openServiceConfiguration(rpcClient, editTrigger);
     }, [editTrigger, isLoading, triggers]);
 
+    useEffect(() => {
+        if (!agentTask || isLoading) {
+            return;
+        }
+        const http = triggers.local?.find((trigger) => trigger.moduleName === "http");
+        if (http) {
+            setChannel(http);
+        }
+    }, [agentTask, isLoading, triggers]);
+
     const [automationHasCode, setAutomationHasCode] = useState(false);
 
     useEffect(() => {
@@ -271,14 +291,14 @@ export function AddAgentTriggerPopup(props: AddAgentTriggerPopupProps) {
             {(close, dismiss) => (
                 <PopupModalStep key={channel ? channel.moduleName : "picker"} $direction={direction}>
                     <PopupHeader>
-                        {channel && !triggerListener && (
+                        {channel && !triggerListener && !agentTask && (
                             <BackButton appearance="icon" onClick={() => showChannel(null, "backward")}>
                                 <Codicon name="arrow-left" />
                             </BackButton>
                         )}
                         <HeaderTitleContainer>
                             <PopupTitle variant="h2">{popupTitle(channel, triggerListener)}</PopupTitle>
-                            <PopupSubtitle variant="body2">{subtitleFor(agentName, channel, agentEvent)}</PopupSubtitle>
+                            <PopupSubtitle variant="body2">{subtitleFor(agentName, channel, agentEvent, agentTask)}</PopupSubtitle>
                         </HeaderTitleContainer>
                         <AssistHeaderButton />
                         <CloseButton appearance="icon" onClick={dismiss}>
@@ -314,6 +334,7 @@ export function AddAgentTriggerPopup(props: AddAgentTriggerPopupProps) {
                                 agentOrgName={agentOrgName}
                                 agentKind={agentKind}
                                 agentEvent={agentEvent}
+                                agentTask={agentTask}
                                 listenerName={triggerListener}
                                 onLoadError={editTrigger && (() => {
                                     close();
@@ -321,7 +342,7 @@ export function AddAgentTriggerPopup(props: AddAgentTriggerPopupProps) {
                                 })}
                                 defaultValues={channelDefaults(channel, agentName)}
                             />
-                        ) : triggerListener ? (
+                        ) : triggerListener || agentTask ? (
                             <RelativeLoader />
                         ) : (
                             <>

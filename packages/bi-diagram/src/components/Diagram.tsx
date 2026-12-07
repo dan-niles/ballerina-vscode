@@ -142,6 +142,7 @@ export function Diagram(props: DiagramProps) {
     const agentUsageOptions = {
         canAddTrigger: Boolean(agentNode?.onAddTrigger),
         canAddEventTrigger: Boolean(agentNode?.onAddEventTrigger),
+        canAddTaskTrigger: Boolean(agentNode?.onAddTaskTrigger),
     };
 
     const [showErrorFlow, setShowErrorFlow] = useState(false);

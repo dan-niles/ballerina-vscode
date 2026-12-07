@@ -49,6 +49,8 @@ import {
     AGENT_USAGE_COLUMN_WIDTH,
     AgentUsageOptions,
     canAddEventTrigger,
+    canAddTaskTrigger,
+    durableLaneKeys,
     canAddTrigger,
     DurableBoxRows,
     durableAgentBoxHeight,
@@ -69,7 +71,7 @@ import { Branch, FlowNode } from "../utils/types";
 type DurableBoxMetadata = NodeMetadata & {
     tools?: unknown[];
     activities?: unknown[];
-    humanTasks?: unknown[];
+    humanTasks?: { name: string }[];
     events?: { name: string }[];
     peers?: unknown[];
     agentBox?: boolean;
@@ -419,8 +421,8 @@ export class SizingVisitor implements BaseVisitor {
     private durableBoxRows(nodeMetadata: DurableBoxMetadata | undefined, usages: AgentUsage[]): DurableBoxRows {
         return {
             triggerRows: durableTriggerRows(durableRunUsages(usages), canAddTrigger(this.agentUsageOptions)),
-            leftSenders: durableLeftSenders(nodeMetadata?.humanTasks?.length ?? 0, nodeMetadata?.events ?? [], usages,
-                canAddEventTrigger(this.agentUsageOptions)),
+            leftSenders: durableLeftSenders(nodeMetadata?.humanTasks ?? [], nodeMetadata?.events ?? [], usages,
+                canAddEventTrigger(this.agentUsageOptions), canAddTaskTrigger(this.agentUsageOptions)),
             leftTiles: 2,
             rightRows: 1 + (nodeMetadata?.tools?.length ?? 0) + (nodeMetadata?.activities?.length ?? 0) + (nodeMetadata?.peers?.length ?? 0) + 1,
         };
@@ -463,7 +465,8 @@ export class SizingVisitor implements BaseVisitor {
 
         const rows = this.durableBoxRows(nodeMetadata, getDurableAgentUsages(node));
 
-        const hasSenders = durableHasSenders(nodeMetadata?.events ?? [], getDurableAgentUsages(node));
+        const hasSenders = durableHasSenders(durableLaneKeys(nodeMetadata?.humanTasks ?? [], nodeMetadata?.events ?? []),
+            getDurableAgentUsages(node));
         const containerLeftWidth = halfNodeWidth + durableLeftColumnWidth(sideColumnWidth, rows.triggerRows, hasSenders);
         // Reserve right-side space for the model circle and capability circles column.
         const containerRightWidth = halfNodeWidth + sideColumnWidth;

@@ -48,6 +48,7 @@ import io.ballerina.servicemodelgenerator.extension.builder.service.agent.AgentT
 import io.ballerina.servicemodelgenerator.extension.builder.service.agent.AgentTriggerChannels;
 import io.ballerina.servicemodelgenerator.extension.builder.service.agent.AgentTriggerContext;
 import io.ballerina.servicemodelgenerator.extension.builder.service.agent.AgentTriggerKind;
+import io.ballerina.servicemodelgenerator.extension.builder.service.agent.DurableHttpResources;
 import io.ballerina.servicemodelgenerator.extension.connector.LocalDependencyEditUtil;
 import io.ballerina.servicemodelgenerator.extension.connector.SchemaDrivenSourceGenerator;
 import io.ballerina.servicemodelgenerator.extension.connector.TriggerModelReader;
@@ -90,6 +91,7 @@ public class AgentTriggerServiceBuilder extends SchemaDrivenServiceBuilder {
     private static final String INDENT = "    ";
     private static final String EVENTS_FIELD = "events";
     private static final String RESPONSE_FIELD = "response";
+    private static final String INPUT_TYPE_FIELD = "inputType";
     private static final String WORKFLOW_MODULE = "ballerina/workflow";
 
     public static boolean handles(ServiceModelRequest request) {
@@ -133,6 +135,9 @@ public class AgentTriggerServiceBuilder extends SchemaDrivenServiceBuilder {
         }
         if (context.isEventTrigger()) {
             addEventChannelValues(initModel, context);
+        }
+        if (context.isTaskTrigger()) {
+            initModel.addProperty(AgentTriggerContext.AGENT_TASK_PROPERTY, hiddenValue(context.agentTask()));
         }
         channel.ifPresent(c -> {
             c.additionalProperties(context).forEach(initModel::addProperty);
@@ -220,6 +225,22 @@ public class AgentTriggerServiceBuilder extends SchemaDrivenServiceBuilder {
                 .flatMap(ModuleVariableDeclarationNode::initializer)
                 .flatMap(AgentTriggerServiceBuilder::agentConfig)
                 .flatMap(AgentTriggerServiceBuilder::declareChatEvent);
+    }
+
+    /** The {@code inputType} the agent's declaration sets, as source text. */
+    static Optional<String> declaredInputType(List<ModulePartNode> roots, String agentVarName) {
+        return roots.stream()
+                .flatMap(root -> root.members().stream())
+                .filter(ModuleVariableDeclarationNode.class::isInstance)
+                .map(ModuleVariableDeclarationNode.class::cast)
+                .filter(decl -> declares(decl, agentVarName))
+                .findFirst()
+                .flatMap(ModuleVariableDeclarationNode::initializer)
+                .flatMap(AgentTriggerServiceBuilder::agentConfig)
+                .flatMap(config -> field(config, INPUT_TYPE_FIELD))
+                .flatMap(SpecificFieldNode::valueExpr)
+                .map(value -> value.toSourceCode().strip())
+                .filter(type -> !type.isEmpty() && !"json".equals(type));
     }
 
     private static boolean declares(ModuleVariableDeclarationNode decl, String varName) {
@@ -317,8 +338,12 @@ public class AgentTriggerServiceBuilder extends SchemaDrivenServiceBuilder {
         String emitAlias = SchemaDrivenSourceGenerator.resolveEmitAlias(rootNode, filledModel, triggerModel);
         Map<String, String> formValues = flattenFormValues(filledModel.getProperties());
         reclaimChannelKeys(formValues, filledModel, channel);
+        declaredInputType(moduleRoots, formValues.get(AGENT_NAME_PROPERTY))
+                .ifPresent(type -> formValues.put(AgentTriggerContext.AGENT_INPUT_TYPE, type));
+        DurableHttpResources.idFieldType(filledModel.getResource(), formValues, moduleRoots)
+                .ifPresent(type -> formValues.put(AgentTriggerContext.ID_FIELD_TYPE, type));
         List<TextEdit> edits = new ArrayList<>();
-        List<String> moduleRefs = new ArrayList<>(channel.imports());
+        List<String> moduleRefs = new ArrayList<>(channel.imports(formValues));
         moduleRefs.addAll(runShape.importRefs());
         if (isDurableChat(channel, formValues)) {
             moduleRefs.add(WORKFLOW_MODULE);

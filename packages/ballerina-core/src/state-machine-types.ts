@@ -238,6 +238,7 @@ export interface ArtifactInfo {
     agentOrgName?: string;
     agentKind?: AgentKind;
     agentEvent?: AgentEventChannel;
+    agentTask?: AgentTask;
     editTrigger?: AgentTriggerEdit;
 }
 
@@ -255,6 +256,17 @@ export interface AgentEventChannel {
     request?: string;
     response?: string;
 }
+
+/** A durable agent's human task, or a capability whose calls wait for a review, that a trigger completes. */
+export interface AgentTask {
+    kind: "humanTask" | "review";
+    name: string;
+    // The type a person submits to complete a human task.
+    completionType?: string;
+}
+
+// The lane key shared by the trigger request and the canvas usages, e.g. "humanTask:managerApproval".
+export const agentTaskKey = (task: Pick<AgentTask, "kind" | "name">): string => `${task.kind}:${task.name}`;
 
 export interface ManagedCredentialMapping {
     name: string;

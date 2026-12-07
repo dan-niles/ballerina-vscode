@@ -1292,6 +1292,30 @@ describe("findDurableAgentUsages", () => {
         expect(findDurableAgentUsages(durableModel, { filePath: AGENTS_BAL, startLine: 99, symbol: "nobody" })).toEqual([]);
     });
 
+    it("gives a human task or review handler a row on that lane, keyed like a channel", () => {
+        const withTasks = {
+            ...durableModel,
+            services: [{
+                ...durableModel.services[0],
+                resourceFunctions: [
+                    {
+                        accessor: "post", path: "tasks/[string taskId]/complete", location: { filePath: SERVICES_BAL, ...range(20) },
+                        connections: [], workflowTaskHandlers: { [CLAIM]: ["humanTask:managerApproval"] },
+                    },
+                    {
+                        accessor: "post", path: "reviews/[string reviewId]/decision", location: { filePath: SERVICES_BAL, ...range(30) },
+                        connections: [], workflowTaskHandlers: { [CLAIM]: ["review:executePayment"] },
+                    },
+                ],
+            }],
+        } as unknown as CDModel;
+        const usages = findDurableAgentUsages(withTasks, { filePath: AGENTS_BAL, startLine: 3, symbol: "claimAgent" });
+        expect(usages.filter((usage) => usage.channel).map((usage) => [usage.label, usage.channel])).toEqual([
+            ["POST /tasks/[string taskId]/complete", "humanTask:managerApproval"],
+            ["POST /reviews/[string reviewId]/decision", "review:executePayment"],
+        ]);
+    });
+
     it("ignores a plain agent's model: durable callers live on workflows, not connections", () => {
         expect(findDurableAgentUsages(model, { filePath: AGENTS_BAL, startLine: 3, symbol: "mathTutorAgent" })).toEqual([]);
     });

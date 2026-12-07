@@ -73,7 +73,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import static io.ballerina.modelgenerator.commons.CommonUtils.CONNECTOR_TYPE;
 import static io.ballerina.modelgenerator.commons.CommonUtils.PERSIST;
@@ -88,6 +90,10 @@ import static io.ballerina.modelgenerator.commons.CommonUtils.isPersistClient;
  * @since 1.0.0
  */
 public class DesignModelGenerator {
+
+    static final String HUMAN_TASK_LANE = "humanTask";
+    static final String REVIEW_LANE = "review";
+    private static final Set<String> NO_APPROVAL = Set.of("()", "workflow:NoApproval", "NoApproval");
 
     private final SemanticModel semanticModel;
     private final Module defaultModule;
@@ -161,7 +167,7 @@ public class DesignModelGenerator {
                         otherFunction.allDependentWorkflowSendData,
                         otherFunction.allDependentInvalidWorkflowSendData,
                         expandedAgentCalls(intermediateModel, otherFunction, serviceModel),
-                        otherFunction.graphqlField));
+                        otherFunction.graphqlField, taskHandlers(intermediateModel, otherFunction)));
             });
 
             List<Function> remoteFunctions = new ArrayList<>();
@@ -173,7 +179,7 @@ public class DesignModelGenerator {
                         remoteFunction.allDependentWorkflowSendData,
                         remoteFunction.allDependentInvalidWorkflowSendData,
                         expandedAgentCalls(intermediateModel, remoteFunction, serviceModel),
-                        remoteFunction.graphqlField));
+                        remoteFunction.graphqlField, taskHandlers(intermediateModel, remoteFunction)));
             });
 
             List<ResourceFunction> resourceFunctions = new ArrayList<>();
@@ -185,7 +191,7 @@ public class DesignModelGenerator {
                         resourceFunction.allDependentWorkflows, resourceFunction.allDependentWorkflowSendData,
                         resourceFunction.allDependentInvalidWorkflowSendData,
                         expandedAgentCalls(intermediateModel, resourceFunction, serviceModel),
-                        resourceFunction.graphqlField));
+                        resourceFunction.graphqlField, taskHandlers(intermediateModel, resourceFunction)));
             });
             List<Listener> allAttachedListeners = serviceModel.anonListeners;
             for (String listener : serviceModel.namedListeners) {
@@ -456,6 +462,47 @@ public class DesignModelGenerator {
                 target.computeIfAbsent(workflowUuid, k -> new HashSet<>()).addAll(eventNames));
     }
 
+    /**
+     * The durable agent lanes a function completes tasks for: an agent it calls, a workflow.management human-task
+     * or review API it calls, and a compared name that the agent declares as a human task or reviewed capability.
+     *
+     * @param intermediateModel the model the agents are looked up in
+     * @param function          the function analyzed
+     * @return lane keys by agent uuid, or {@code null} when there are none, so the field is left out of the model
+     */
+    static Map<String, Set<String>> taskHandlers(IntermediateModel intermediateModel,
+                                                 IntermediateModel.FunctionModel function) {
+        Map<String, Set<String>> lanes = new HashMap<>();
+        for (String uuid : function.calledAgents) {
+            Workflow agent = intermediateModel.uuidToWorkflowMap.get(uuid);
+            if (agent == null) {
+                continue;
+            }
+            Set<String> keys = new TreeSet<>();
+            // The runtime names a task after its agent ("claimAgent.managerApproval"), and so does a handler.
+            String qualifier = agent.getSymbol() + ".";
+            if (function.taskApis.contains(HUMAN_TASK_LANE)) {
+                agent.getHumanTasks().stream().map(Workflow.HumanTask::name)
+                        .filter(name -> function.comparedTaskNames.contains(qualifier + name))
+                        .forEach(name -> keys.add(HUMAN_TASK_LANE + ":" + name));
+            }
+            if (function.taskApis.contains(REVIEW_LANE)) {
+                reviewedCapabilities(agent).filter(name -> function.comparedActivityNames.contains(qualifier + name))
+                        .forEach(name -> keys.add(REVIEW_LANE + ":" + name));
+            }
+            if (!keys.isEmpty()) {
+                lanes.put(uuid, keys);
+            }
+        }
+        return lanes.isEmpty() ? null : lanes;
+    }
+
+    private static Stream<String> reviewedCapabilities(Workflow agent) {
+        Stream<String> activities = Optional.ofNullable(agent.getActivityDecls()).orElse(List.of()).stream()
+                .filter(Workflow.ActivityDecl::requiresApproval).map(Workflow.ActivityDecl::name);
+        return Stream.concat(activities, Optional.ofNullable(agent.getTools()).orElse(List.of()).stream());
+    }
+
     private void attachSendDataEdges(IntermediateModel intermediateModel, Map<String, Set<String>> sendData,
                                      String senderUuid, boolean isFunction) {
         sendData.forEach((workflowUuid, eventNames) -> {
@@ -700,8 +747,14 @@ public class DesignModelGenerator {
         return roles.isEmpty() ? null : roles;
     }
 
+    // workflow 0.10+ gates a capability with an approvalPolicy; earlier versions carried requiresApproval.
     private static boolean isGated(MappingConstructorExpressionNode config) {
-        return config != null && "true".equals(getMappingRawField(config, "requiresApproval"));
+        if (config == null) {
+            return false;
+        }
+        String policy = getMappingRawField(config, "approvalPolicy");
+        return "true".equals(getMappingRawField(config, "requiresApproval"))
+                || policy != null && !NO_APPROVAL.contains(policy.strip());
     }
 
     private static String referenceName(Node item) {

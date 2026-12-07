@@ -54,6 +54,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static io.ballerina.servicemodelgenerator.extension.model.ServiceInitModel.KEY_CONFIGURE_ENDPOINT;
 import static io.ballerina.servicemodelgenerator.extension.model.ServiceInitModel.KEY_EXISTING_SERVICE;
@@ -103,8 +104,6 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
 
     private static final String DEFAULT_SIGNATURE =
             "resource function post .(@http:Payload string payload) returns string|error ";
-    private static final String DURABLE_DEFAULT_SIGNATURE =
-            "resource function post .(@http:Payload string payload) returns http:Accepted|error ";
 
     private static final String RESOURCE = """
             {{signature}}{
@@ -123,9 +122,6 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
 
     private static final String RETURN_ANSWER_AS_BODY = "        return {body: {{answer}}};" + NEW_LINE;
 
-    private static final String RETURN_INSTANCE_ID =
-            "        return <http:Accepted>{body: {instanceId: result}};" + NEW_LINE;
-
     private static final String INSTANCE_PARAM = "instanceId";
     private static final String EVENT_SIGNATURE =
             "resource function post [string " + INSTANCE_PARAM + "](@http:Payload string payload) returns ";
@@ -140,11 +136,12 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
                     return error("unhandled error", err);
                 }
             }""";
+    private static final String ACCEPTED_STATUS = "http:Accepted";
     private static final String ONE_WAY_EVENT_RESOURCE = """
             {{signature}}{
                 do {
                     _ = check {{sendData}};
-                    return http:ACCEPTED;
+                    return {{acknowledgement}};
                 } on fail error err {
                     return error("unhandled error", err);
                 }
@@ -323,7 +320,29 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
 
     @Override
     public Map<String, Value> additionalProperties(GetServiceInitModelContext context) {
-        return context.isEventTrigger() ? Map.of() : additionalProperties();
+        if (context.isTaskTrigger()) {
+            return DurableTaskResources.fields(context.agentTask());
+        }
+        if (context.isEventTrigger()) {
+            return DurableHttpResources.eventFields();
+        }
+        if (!AgentTriggerContext.DURABLE_KIND.equals(context.agentKind())) {
+            return additionalProperties();
+        }
+        Map<String, Value> fields = new LinkedHashMap<>(additionalProperties());
+        fields.putAll(DurableHttpResources.startFields());
+        return fields;
+    }
+
+    @Override
+    public List<String> imports(Map<String, String> formValues) {
+        boolean durable = AgentTriggerContext.DURABLE_KIND.equals(formValues.get("agentKind"));
+        if (durable && !formValues.getOrDefault(AgentTriggerContext.AGENT_TASK_PROPERTY, "").isBlank()) {
+            return List.of(DurableHttpResources.WORKFLOW_MODULE, DurableHttpResources.MANAGEMENT_MODULE);
+        }
+        boolean durableStart = durable
+                && formValues.getOrDefault(AgentTriggerContext.EVENT_CHANNEL_PROPERTY, "").isBlank();
+        return durableStart ? DurableHttpResources.startImports(formValues) : imports();
     }
 
     @Override
@@ -359,11 +378,13 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
                 continue;
             }
             NodeList<Node> members = service.members();
-            String signature = resourceSignature(context.initForm().getResource());
-            if (declaredResources(members).contains(signature)) {
-                throw new GenerationRefusedException(KEY_EXISTING_SERVICE, wanted
-                        + " already has a '" + signature.replace('#', ' ')
-                        + "' resource. Change the HTTP method or the resource path.");
+            List<String> declared = declaredResources(members);
+            for (String signature : generatedSignatures(context)) {
+                if (declared.contains(signature)) {
+                    throw new GenerationRefusedException(KEY_EXISTING_SERVICE, wanted
+                            + " already has a '" + signature.replace('#', ' ')
+                            + "' resource. Change the HTTP method or the resource path.");
+                }
             }
             LineRange lastMember = members.isEmpty() ? service.openBraceToken().lineRange()
                     : members.get(members.size() - 1).lineRange();
@@ -382,36 +403,120 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
 
     private static String resource(AgentTriggerContext context) {
         Function shaped = context.initForm().getResource();
+        if (context.isTaskTrigger()) {
+            return taskResources(context, shaped).stream()
+                    .map(resource -> AgentTriggerChannel.indent(resource.source()))
+                    .collect(Collectors.joining(NEW_LINE + NEW_LINE));
+        }
         if (context.isEventTrigger()) {
             return eventResource(context, shaped);
+        }
+        if (context.isDurable()) {
+            String prompt = durablePrompt(context, shaped);
+            return durableResources(context, shaped).stream()
+                    .map(resource -> AgentTriggerChannel.indent(resource.source())
+                            .replace(DurableHttpResources.PROMPT_SLOT, prompt))
+                    .collect(Collectors.joining(NEW_LINE + NEW_LINE));
         }
         return shaped == null ? defaultResource(context) : shapedResource(context, shaped);
     }
 
+    private static List<String> generatedSignatures(AgentTriggerContext context) {
+        Function shaped = context.initForm().getResource();
+        if (context.isTaskTrigger()) {
+            return taskResources(context, shaped).stream().map(resource -> unescape(resource.signature())).toList();
+        }
+        if (context.isDurable() && !context.isEventTrigger()) {
+            return durableResources(context, shaped).stream()
+                    .map(resource -> unescape(resource.signature()))
+                    .toList();
+        }
+        return List.of(resourceSignature(shaped));
+    }
+
+    private static List<DurableHttpResources.Resource> durableResources(AgentTriggerContext context,
+                                                                       Function shaped) {
+        String parameters = shaped == null ? "(@http:Payload string " + DEFAULT_PAYLOAD_NAME + ")"
+                : signatureParameters(context, shaped);
+        String payload = payloadName(shaped);
+        return DurableHttpResources.startResources(context, shaped == null ? "post" : accessor(shaped),
+                shaped == null ? "." : resourcePath(shaped), parameters,
+                hasTypedInput(context, payload) ? payload + ".toJson()" : null, shaped);
+    }
+
+    // An agent that declares its input type takes the payload as that input, so the prompt is the instructions alone.
+    private static String durablePrompt(AgentTriggerContext context, Function shaped) {
+        List<HandlerParameter> carried = shaped == null
+                ? List.of(new HandlerParameter(STRING_TYPE, DEFAULT_PAYLOAD_NAME, true)) : promptParameters(shaped);
+        return AgentPromptBuilder.promptExpression(context.formValue(INSTRUCTIONS), DEFAULT_INSTRUCTIONS,
+                SOLE_PAYLOAD_LABEL, hasTypedInput(context, payloadName(shaped)) ? List.of() : carried);
+    }
+
+    private static boolean hasTypedInput(AgentTriggerContext context, String payload) {
+        return payload != null && !context.formValue(AgentTriggerContext.AGENT_INPUT_TYPE).isBlank();
+    }
+
+    private static List<DurableHttpResources.Resource> taskResources(AgentTriggerContext context, Function shaped) {
+        String agentTask = context.formValue(AgentTriggerContext.AGENT_TASK_PROPERTY);
+        return DurableTaskResources.resources(context, shaped == null ? "post" : accessor(shaped),
+                shaped == null ? DurableTaskResources.defaultPath(agentTask) : resourcePath(shaped),
+                shaped == null ? DurableTaskResources.defaultParameters(agentTask)
+                        : signatureParameters(context, shaped), shaped);
+    }
+
+    static String payloadName(Function shaped) {
+        if (shaped == null) {
+            return DEFAULT_PAYLOAD_NAME;
+        }
+        return (shaped.getParameters() == null ? List.<Parameter>of() : shaped.getParameters()).stream()
+                .filter(parameter -> parameter.isEnabled()
+                        && HTTP_PARAM_TYPE_PAYLOAD.equals(parameter.getHttpParamType()))
+                .map(parameter -> valueOf(parameter.getName()))
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+    }
+
+    // The parameter list of the shaped signature: its return type is the durable trigger's own.
+    private static String signatureParameters(AgentTriggerContext context, Function shaped) {
+        String signature = shapedSignature(context, shaped);
+        int returns = signature.lastIndexOf(") returns ");
+        return returns < 0 ? signature.strip() : signature.substring(0, returns + 1);
+    }
+
     private static String shapedResource(AgentTriggerContext context, Function shaped) {
         // A durable `run` returns the instance id, not the answer, so it can't be mapped to the shaped response.
-        Answer answer = context.isDurable() ? new Answer(STRING_TYPE, false, false) : answer(shaped);
-        return body(context, shapedHeader(context, shaped), answer, promptParameters(shaped));
+        return body(context, shapedHeader(context, shaped), answer(shaped), promptParameters(shaped));
     }
 
     private static String shapedHeader(AgentTriggerContext context, Function shaped) {
+        return "resource function " + accessor(shaped) + SPACE + resourcePath(shaped)
+                + shapedSignature(context, shaped);
+    }
+
+    private static String shapedSignature(AgentTriggerContext context, Function shaped) {
         List<String> newTypeDefinitions = new ArrayList<>();
         Map<String, String> importsForMainBal = new LinkedHashMap<>();
         String signature = HttpUtil.generateHttpResourceSignature(shaped, newTypeDefinitions, importsForMainBal,
                 context.auxiliaryImports(), true);
-        context.auxiliaryTypes().addAll(newTypeDefinitions);
-        return "resource function " + accessor(shaped) + SPACE + resourcePath(shaped) + signature;
+        newTypeDefinitions.stream().filter(type -> !context.auxiliaryTypes().contains(type))
+                .forEach(context.auxiliaryTypes()::add);
+        return signature;
     }
 
     private static String eventResource(AgentTriggerContext context, Function shaped) {
         boolean oneWay = context.eventResponse().isEmpty();
         String header = shaped == null ? EVENT_SIGNATURE + (oneWay ? "http:Accepted" : context.eventResponse())
                 + "|error " : shapedHeader(context, shaped);
-        String instance = instanceExpression(shaped);
+        DurableHttpResources.Instance resolved = DurableHttpResources.instance(context, shaped,
+                DurableHttpResources.PATH_PARAMETER, shaped == null ? EVENT_PATH_PARAMETERS : pathParameters(shaped));
+        header = withAddedParameter(header, resolved.addedParameter());
+        String instance = resolved.expression();
         String sendData = "%s.sendData(%s, \"%s\", %s)".formatted(context.agentVarName(), instance,
                 context.eventChannel(), dataExpression(shaped));
         if (oneWay) {
             return AgentTriggerChannel.indent(ONE_WAY_EVENT_RESOURCE)
+                    .replace("{{acknowledgement}}", acknowledgement(shaped))
                     .replace("{{signature}}", header)
                     .replace("{{sendData}}", sendData);
         }
@@ -425,15 +530,16 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
                 .replace("{{sendData}}", sendData);
     }
 
-    private static String instanceExpression(Function shaped) {
-        List<HandlerParameter> pathParameters = shaped == null ? EVENT_PATH_PARAMETERS : pathParameters(shaped);
-        if (pathParameters.isEmpty()) {
-            throw new GenerationRefusedException(INSTANCE_PARAM,
-                    "Add a path parameter for the instance id, such as [string instanceId].");
+    private static String withAddedParameter(String header, String added) {
+        if (added == null) {
+            return header;
         }
-        // Prefer a path parameter literally named "instanceId" over the first, e.g. a leading tenant id.
-        return pathParameters.stream().filter(parameter -> INSTANCE_PARAM.equals(parameter.name())).findFirst()
-                .orElse(pathParameters.getFirst()).name();
+        int open = header.indexOf('(');
+        int returns = header.lastIndexOf(") returns ");
+        int close = returns < 0 ? header.lastIndexOf(')') : returns;
+        return header.substring(0, open)
+                + DurableHttpResources.withParameter(header.substring(open, close + 1), added)
+                + header.substring(close + 1);
     }
 
     private static String dataExpression(Function shaped) {
@@ -456,9 +562,6 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
 
     private static String defaultResource(AgentTriggerContext context) {
         List<HandlerParameter> parameters = List.of(new HandlerParameter(STRING_TYPE, DEFAULT_PAYLOAD_NAME, true));
-        if (context.isDurable()) {
-            return body(context, DURABLE_DEFAULT_SIGNATURE, Answer.instanceId(), parameters);
-        }
         return body(context, DEFAULT_SIGNATURE, Answer.text(false), parameters);
     }
 
@@ -483,18 +586,10 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
         return new Answer(runShape.answerType(), declared.wrapped(), declared.deliverable() && fits);
     }
 
-    private record Answer(String type, boolean wrapped, boolean deliverable, boolean acknowledged) {
-
-        Answer(String type, boolean wrapped, boolean deliverable) {
-            this(type, wrapped, deliverable, false);
-        }
+    private record Answer(String type, boolean wrapped, boolean deliverable) {
 
         static Answer text(boolean wrapped) {
             return new Answer(STRING_TYPE, wrapped, true);
-        }
-
-        static Answer instanceId() {
-            return new Answer(STRING_TYPE, false, true, true);
         }
 
         // `run` is dependently typed, so the declared type binds the answer — but only a subtype of `json`.
@@ -513,9 +608,6 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
     }
 
     private static String returnStatement(Answer answer) {
-        if (answer.acknowledged()) {
-            return RETURN_INSTANCE_ID;
-        }
         if (!answer.deliverable()) {
             return RETURN_ANSWER_UNMAPPED;
         }
@@ -596,6 +688,17 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
                 .toList();
     }
 
+    // A one-way event replies with the endpoint's own success status, which need not be 202.
+    private static String acknowledgement(Function shaped) {
+        return (shaped == null ? List.<HttpResponse>of() : answerResponses(shaped)).stream()
+                .findFirst()
+                .map(response -> HttpUtil.getStatusCodeResponse(response, new ArrayList<>(), new LinkedHashMap<>(),
+                        new LinkedHashMap<>(), defaultStatusCode(shaped)))
+                .filter(status -> status.startsWith("http:") && !ACCEPTED_STATUS.equals(status))
+                .map(status -> "<" + status + ">{}")
+                .orElse("http:ACCEPTED");
+    }
+
     private static int defaultStatusCode(Function shaped) {
         return "post".equals(accessor(shaped)) ? 201 : 200;
     }
@@ -616,7 +719,7 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
         return parameters;
     }
 
-    private static List<HandlerParameter> pathParameters(Function shaped) {
+    static List<HandlerParameter> pathParameters(Function shaped) {
         List<HandlerParameter> parameters = new ArrayList<>();
         for (String segment : resourcePath(shaped).split("/")) {
             Matcher matcher = PATH_PARAM.matcher(segment.strip());
@@ -627,7 +730,7 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
         return parameters;
     }
 
-    private static String valueOf(Value value) {
+    static String valueOf(Value value) {
         if (value == null || value.getValue() == null || value.getValue().isBlank()) {
             return null;
         }
