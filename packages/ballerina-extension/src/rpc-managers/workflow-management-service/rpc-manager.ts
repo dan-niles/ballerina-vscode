@@ -18,6 +18,7 @@
 import {
     WorkflowManagementServiceAPI,
     WorkflowManagementRequest,
+    WorkflowManagementLocalAccessRequest,
     WorkflowManagementResponse,
     WorkflowRuntimeStatusResponse,
 } from "@wso2/ballerina-core";
@@ -27,6 +28,8 @@ import { updateSourceCode } from "../../utils/source-utils";
 import {
     disableWorkflowManagementConfig,
     enableWorkflowManagementConfig,
+    readWorkflowManagementAuth,
+    setWorkflowManagementLocalAccess,
     setWorkflowRuntimeMode,
 } from "../../utils/workflow-config-toml";
 import { getWorkflowRuntimeStatus } from "../../utils/workflow-runtime";
@@ -37,8 +40,8 @@ export class WorkflowManagementServiceRpcManager implements WorkflowManagementSe
         const context = StateMachine.context();
         try {
             const projectPath: string = params.projectPath || context.projectPath;
-            const res = await context.langClient.isWorkflowManagementEnabled({ projectPath });
-            return res as WorkflowManagementResponse;
+            const res = await context.langClient.isWorkflowManagementEnabled({ projectPath }) as WorkflowManagementResponse;
+            return { ...res, ...readWorkflowManagementAuth(projectPath) };
         } catch (error) {
             console.log(error);
             return { enabled: false };
@@ -54,8 +57,7 @@ export class WorkflowManagementServiceRpcManager implements WorkflowManagementSe
                 await updateSourceCode({ textEdits: res.textEdits, description: 'Enable Workflow Management' });
             }
             enableWorkflowManagementConfig(projectPath);
-            const result = await context.langClient.isWorkflowManagementEnabled({ projectPath });
-            return result as WorkflowManagementResponse;
+            return this.isWorkflowManagementEnabled({ projectPath });
         } catch (error) {
             console.log(error);
             return { enabled: false };
@@ -71,12 +73,17 @@ export class WorkflowManagementServiceRpcManager implements WorkflowManagementSe
                 await updateSourceCode({ textEdits: res.textEdits, description: 'Disable Workflow Management' });
             }
             disableWorkflowManagementConfig(projectPath);
-            const result = await context.langClient.isWorkflowManagementEnabled({ projectPath });
-            return result as WorkflowManagementResponse;
+            return this.isWorkflowManagementEnabled({ projectPath });
         } catch (error) {
             console.log(error);
             return { enabled: false };
         }
+    }
+
+    async setWorkflowManagementLocalAccess(params: WorkflowManagementLocalAccessRequest): Promise<WorkflowManagementResponse> {
+        const projectPath: string = params.projectPath || StateMachine.context().projectPath;
+        setWorkflowManagementLocalAccess(projectPath, params.localAccess);
+        return this.isWorkflowManagementEnabled({ projectPath });
     }
 
     async getWorkflowRuntimeStatus(params: WorkflowManagementRequest): Promise<WorkflowRuntimeStatusResponse> {

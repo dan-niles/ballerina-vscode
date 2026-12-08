@@ -683,6 +683,10 @@ export interface WorkflowManagementRequest {
     projectPath: string;
 }
 
+export interface WorkflowManagementLocalAccessRequest extends WorkflowManagementRequest {
+    localAccess: boolean;
+}
+
 // `mode` under `[ballerina.workflow]` in Config.toml; the module default is LOCAL.
 export type WorkflowRuntimeMode = "LOCAL" | "IN_MEMORY" | "SELF_HOSTED" | "CLOUD";
 
@@ -698,6 +702,11 @@ export interface WorkflowManagementResponse {
     enabled?: boolean;
     // Syntax-level signal that this is a workflow integration; stable while artifacts are still resolving.
     workflowImported?: boolean;
+    // From Config.toml: basic auth turned off for local testing.
+    localAccess?: boolean;
+    // Basic auth is on and no user is configured, so every API call gets 401.
+    authUnconfigured?: boolean;
+    port?: number;
     errorMsg?: string;
     stacktrace?: string;
 }
