@@ -18,6 +18,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { parse } from '@iarna/toml';
+import type { WorkflowManagementResponse } from '@wso2/ballerina-core';
 import { window } from 'vscode';
 
 // The configurables live in `workflow.management.rest`, the module that owns the HTTP listener.
@@ -62,10 +63,8 @@ export function enableWorkflowManagementConfig(projectPath: string): void {
 
 /** Removes `enableManagementApi` and `enableBasicAuth`, and the table too once nothing else is left in it. */
 export function disableWorkflowManagementConfig(projectPath: string): void {
-    if (fs.existsSync(path.join(projectPath, 'Config.toml'))) {
-        writeRestKey(projectPath, BASIC_AUTH_KEY, undefined, true);
-        writeRestKey(projectPath, KEY, undefined, false);
-    }
+    writeRestKey(projectPath, BASIC_AUTH_KEY, undefined, true);
+    writeRestKey(projectPath, KEY, undefined, false);
 }
 
 /** Local access turns basic auth off (`enableBasicAuth = false`); turning it off restores the module default. */
@@ -73,14 +72,9 @@ export function setWorkflowManagementLocalAccess(projectPath: string, localAcces
     writeRestKey(projectPath, BASIC_AUTH_KEY, localAccess ? false : undefined, !localAccess);
 }
 
-export interface WorkflowManagementAuth {
-    localAccess: boolean;
-    // Basic auth is on but no user can pass it, so the API answers every call with 401.
-    authUnconfigured: boolean;
-    port: number;
-}
-
-export function readWorkflowManagementAuth(projectPath: string): WorkflowManagementAuth {
+export function readWorkflowManagementAuth(
+    projectPath: string
+): Required<Pick<WorkflowManagementResponse, 'localAccess' | 'authUnconfigured' | 'port'>> {
     const configPath = path.join(projectPath, 'Config.toml');
     const toml = (fs.existsSync(configPath) && parseToml(fs.readFileSync(configPath, 'utf-8'))) || {};
     const rest = toml.ballerina?.workflow?.management?.rest ?? {};

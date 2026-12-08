@@ -2374,6 +2374,28 @@ public class AgentTriggerGenerationTest {
     }
 
     @Test
+    public void testDurableStartRefusesAStatusEndpointThatOnlyRenamesTheParameter() {
+        String existing = """
+                listener http:Listener httpListener = new (9090);
+
+                service /claims on httpListener {
+
+                    resource function get [string claimId]() returns string {
+                        return "x";
+                    }
+                }
+                """;
+        ServiceInitModel form = durableStartForm(startEndpoint(".",
+                List.of(param("PAYLOAD", "string", "payload"))), 0, 0, Map.of());
+        form.addProperty(ServiceInitModel.KEY_EXISTING_SERVICE,
+                new Value.ValueBuilder().enabled(true).value("/claims").build());
+
+        GenerationRefusedException thrown = Assert.expectThrows(GenerationRefusedException.class,
+                () -> generateDurableStart(form, existing));
+        Assert.assertTrue(thrown.getMessage().contains("get [string instanceId]"), thrown.getMessage());
+    }
+
+    @Test
     public void testEventTriggerReadsTheInstanceIdFromAHeader() {
         ServiceInitModel form = eventForm("bill", null, eventEndpoint("bill",
                 List.of(param("PAYLOAD", "string", "payload")), "202", ""));

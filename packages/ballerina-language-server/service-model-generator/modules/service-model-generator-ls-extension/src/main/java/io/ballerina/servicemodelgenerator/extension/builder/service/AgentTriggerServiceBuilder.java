@@ -72,6 +72,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static io.ballerina.servicemodelgenerator.extension.builder.service.agent.AgentTriggerContext.AGENT_KIND_PROPERTY;
 import static io.ballerina.servicemodelgenerator.extension.util.Constants.NEW_LINE;
 import static io.ballerina.servicemodelgenerator.extension.util.Constants.TWO_NEW_LINES;
 
@@ -86,7 +87,6 @@ public class AgentTriggerServiceBuilder extends SchemaDrivenServiceBuilder {
     private static final String AGENT_NAME_PROPERTY = "agentName";
     private static final String TYPES_BAL = "types.bal";
     private static final String AGENT_ORG_PROPERTY = "agentOrg";
-    private static final String AGENT_KIND_PROPERTY = "agentKind";
     private static final String BALLERINA_ORG = "ballerina";
     private static final String INDENT = "    ";
     private static final String EVENTS_FIELD = "events";

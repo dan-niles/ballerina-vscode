@@ -52,6 +52,7 @@ public record AgentTriggerContext(String emitAlias, String listenerVarName, Stri
                                   AgentRunShape runShape) {
 
     public static final String DURABLE_KIND = "durable";
+    public static final String AGENT_KIND_PROPERTY = "agentKind";
     /** The key suffix under which a list field's items are kept whole, as a JSON array of strings. */
     public static final String LIST_SUFFIX = "[]";
     public static final String CHAT_CHANNEL = "chat";

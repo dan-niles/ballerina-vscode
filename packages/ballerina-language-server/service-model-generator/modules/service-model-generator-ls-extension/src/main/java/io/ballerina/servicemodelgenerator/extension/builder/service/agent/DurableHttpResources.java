@@ -137,9 +137,7 @@ public final class DurableHttpResources {
     /** The modules the start trigger's resources use, besides {@code ballerina/http}. */
     static List<String> startImports(Map<String, String> formValues) {
         List<String> modules = new ArrayList<>();
-        boolean fromRequest = formValues.containsKey(INSTANCE_ID_SOURCE);
-        boolean rejects = fromRequest && !USE_EXISTING.equals(formValues.get(IF_RUNNING));
-        if (rejects || formValues.containsKey(RESULT_TIMEOUT) || isOn(formValues, ADD_STATUS)
+        if (rejectsRunning(formValues) || waitsForResult(formValues) || isOn(formValues, ADD_STATUS)
                 || isOn(formValues, ADD_RESULT)) {
             modules.add(WORKFLOW_MODULE);
         }
@@ -196,10 +194,9 @@ public final class DurableHttpResources {
 
     private static String startEndpoint(AgentTriggerContext context, String method, String path, String parameters,
                                         String input, Instance instance) {
-        boolean useExisting = instance != null && USE_EXISTING.equals(context.formValue(IF_RUNNING));
-        boolean rejects = instance != null && !useExisting;
-        boolean waits = context.formValues().containsKey(RESULT_TIMEOUT);
-        String run = runCall(context.agentVarName(), input, instance, useExisting);
+        boolean rejects = rejectsRunning(context.formValues());
+        boolean waits = waitsForResult(context.formValues());
+        String run = runCall(context.agentVarName(), input, instance, instance != null && !rejects);
         StringBuilder body = new StringBuilder(rejects ? rejectingStart(run, instance, waits)
                 : "string " + (waits ? "started" : "result") + " = check " + run + ";" + NEW_LINE);
         body.append(waits ? waitForAnswer(context) : "return <http:Accepted>{body: {instanceId: "
@@ -316,9 +313,7 @@ public final class DurableHttpResources {
     }
 
     private static Instance payloadFieldInstance(AgentTriggerContext context, Function shaped, String field) {
-        Parameter payload = parameters(shaped).stream()
-                .filter(p -> p.isEnabled() && HTTP_PARAM_TYPE_PAYLOAD.equals(p.getHttpParamType()))
-                .findFirst()
+        Parameter payload = payloadParameter(shaped)
                 .orElseThrow(() -> new GenerationRefusedException(INSTANCE_ID_SOURCE,
                         "Add a payload that carries the " + field + " field, or choose another Source."));
         String type = HttpAgentTriggerChannel.valueOf(payload.getType());
@@ -343,9 +338,7 @@ public final class DurableHttpResources {
         }
         String name = unquote(formValues.getOrDefault(INSTANCE_ID_NAME, ""));
         String field = IdentifierUtil.toPlainName(name.isEmpty() ? INSTANCE_ID : name);
-        return parameters(shaped).stream()
-                .filter(p -> p.isEnabled() && HTTP_PARAM_TYPE_PAYLOAD.equals(p.getHttpParamType()))
-                .findFirst()
+        return payloadParameter(shaped)
                 .map(p -> HttpAgentTriggerChannel.valueOf(p.getType()))
                 .flatMap(type -> recordNamed(roots, type))
                 .flatMap(record -> fieldType(record, field));
@@ -396,6 +389,21 @@ public final class DurableHttpResources {
                 .filter(p -> p.isEnabled() && httpParamType.equals(p.getHttpParamType()))
                 .filter(p -> plain.equals(IdentifierUtil.toPlainName(HttpAgentTriggerChannel.valueOf(p.getName()))))
                 .findFirst();
+    }
+
+    static Optional<Parameter> payloadParameter(Function shaped) {
+        return parameters(shaped).stream()
+                .filter(p -> p.isEnabled() && HTTP_PARAM_TYPE_PAYLOAD.equals(p.getHttpParamType()))
+                .findFirst();
+    }
+
+    // A From Request start replies 409 to a duplicate ID unless the form reuses the running instance.
+    private static boolean rejectsRunning(Map<String, String> formValues) {
+        return formValues.containsKey(INSTANCE_ID_SOURCE) && !USE_EXISTING.equals(formValues.get(IF_RUNNING));
+    }
+
+    private static boolean waitsForResult(Map<String, String> formValues) {
+        return formValues.containsKey(RESULT_TIMEOUT);
     }
 
     private static List<Parameter> parameters(Function shaped) {

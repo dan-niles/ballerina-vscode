@@ -139,7 +139,7 @@ interface EnabledDetailsProps {
 function EnabledDetails({ state, busy, onLocalAccess }: EnabledDetailsProps) {
     return (
         <>
-            <Hint>Runs at <Url>{`http://localhost:${state.port ?? 8234}/workflow`}</Url> while the integration runs.</Hint>
+            <Hint>Runs at <Url>{`http://localhost:${state.port}/workflow`}</Url> while the integration runs.</Hint>
             <div>
                 <CheckBox
                     checked={!!state.localAccess}

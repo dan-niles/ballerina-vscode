@@ -82,7 +82,11 @@ export class WorkflowManagementServiceRpcManager implements WorkflowManagementSe
 
     async setWorkflowManagementLocalAccess(params: WorkflowManagementLocalAccessRequest): Promise<WorkflowManagementResponse> {
         const projectPath: string = params.projectPath || StateMachine.context().projectPath;
-        setWorkflowManagementLocalAccess(projectPath, params.localAccess);
+        try {
+            setWorkflowManagementLocalAccess(projectPath, params.localAccess);
+        } catch (error) {
+            console.log(error);
+        }
         return this.isWorkflowManagementEnabled({ projectPath });
     }
 

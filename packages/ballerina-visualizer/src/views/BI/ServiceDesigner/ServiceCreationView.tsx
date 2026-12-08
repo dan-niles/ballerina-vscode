@@ -271,6 +271,15 @@ function PackagePullingStatus({ status, isLocalRepository, packageName, upgradeI
     }
 }
 
+// The slot right after a field: the form counts the fields it shows (not advanced, not hidden, not a view).
+function slotAfter(fields: FormField[], key: string): number {
+    const position = [...fields]
+        .sort((a, b) => (b.groupNo ?? 0) - (a.groupNo ?? 0))
+        .filter((field) => field.type !== "VIEW" && !field.advanced && !field.hidden)
+        .findIndex((field) => field.key === key);
+    return position < 0 ? Infinity : position + 1;
+}
+
 export function ServiceCreationView(props: ServiceCreationViewProps) {
 
     const { projectPath, orgName, packageName, moduleName, version, isLocalRepository,
@@ -413,15 +422,6 @@ export function ServiceCreationView(props: ServiceCreationViewProps) {
             setRecordTypeFields(collectRecordTypeFields(model.properties));
         }
     }, [model]);
-
-// The slot right after a field: the form counts the fields it shows (not advanced, not hidden, not a view).
-function slotAfter(fields: FormField[], key: string): number {
-    const position = [...fields]
-        .sort((a, b) => (b.groupNo ?? 0) - (a.groupNo ?? 0))
-        .filter((field) => field.type !== "VIEW" && !field.advanced && !field.hidden)
-        .findIndex((field) => field.key === key);
-    return position < 0 ? Infinity : position + 1;
-}
 
 function seedAgentEndpoint(shaped: FunctionModel, event?: AgentEventChannel): FunctionModel {
     let seeded = { ...shaped };
