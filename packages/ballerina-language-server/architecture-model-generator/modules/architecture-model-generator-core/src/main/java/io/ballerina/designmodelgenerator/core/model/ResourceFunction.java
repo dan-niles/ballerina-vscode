@@ -22,8 +22,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
-import java.util.stream.Collectors;
 
 /**
  * Represents a resource function definition node.
@@ -38,17 +36,13 @@ import java.util.stream.Collectors;
  *                                unknown or does not match any event declared by the workflow function
  * @param agentCalls direct agent calls made by this function, in source order
  * @param graphqlField the GraphQL field this function exposes, or {@code null} outside a GraphQL service
- * @param workflowTaskHandlers the durable agent lanes this function completes tasks for, as
- *                             {@code humanTask:NAME} or {@code review:NAME} keyed by agent uuid, or
- *                             {@code null} when it completes none
  *
  * @since 1.0.0
  */
 public record ResourceFunction(String accessor, String path, Location location, Set<String> connections,
                                Set<String> workflows, Map<String, Set<String>> workflowSendData,
                                Set<String> invalidWorkflowSendData, List<AgentCall> agentCalls,
-                               GraphqlField graphqlField,
-                               Map<String, Set<String>> workflowTaskHandlers) {
+                               GraphqlField graphqlField) {
 
     @Override
     public int hashCode() {
@@ -57,7 +51,7 @@ public record ResourceFunction(String accessor, String path, Location location, 
         int workflowSendData = workflowSendData() != null ? workflowSendData().size() : 0;
         int invalidWorkflowSendData = invalidWorkflowSendData() != null ? invalidWorkflowSendData().size() : 0;
         return Objects.hash(accessor().hashCode(), path().hashCode(), location().hashCode(), connections, workflows,
-                workflowSendData, invalidWorkflowSendData, Objects.hashCode(graphqlField()), laneKeys());
+                workflowSendData, invalidWorkflowSendData, Objects.hashCode(graphqlField()));
     }
 
     // Mirrors hashCode's size-based fields (agentCalls excluded) instead of the record-derived, field-by-field
@@ -80,13 +74,6 @@ public record ResourceFunction(String accessor, String path, Location location, 
                 && location().equals(other.location()) && connections == otherConnections
                 && workflows == otherWorkflows && workflowSendData == otherWorkflowSendData
                 && invalidWorkflowSendData == otherInvalidWorkflowSendData
-                && Objects.equals(graphqlField(), other.graphqlField())
-                && laneKeys().equals(other.laneKeys());
-    }
-
-    // The lanes alone: the agent uuids keying them change from one model build to the next.
-    private Set<String> laneKeys() {
-        return workflowTaskHandlers() == null ? Set.of() : workflowTaskHandlers().values().stream()
-                .flatMap(Set::stream).collect(Collectors.toCollection(TreeSet::new));
+                && Objects.equals(graphqlField(), other.graphqlField());
     }
 }

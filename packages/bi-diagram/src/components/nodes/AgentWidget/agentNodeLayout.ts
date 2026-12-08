@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import { AgentUsage, agentTaskKey, NodeMetadata, unwrapBallerinaString } from "@wso2/ballerina-core";
+import { AgentUsage, NodeMetadata, unwrapBallerinaString } from "@wso2/ballerina-core";
 import {
     AGENT_CALL_REFERENCE_HEIGHT,
     AGENT_NODE_TOOL_GAP,
@@ -77,7 +77,6 @@ export const AGENT_USAGE_COLUMN_WIDTH = NODE_GAP_X + NODE_HEIGHT + LABEL_HEIGHT 
 export type AgentUsageOptions = {
     canAddTrigger?: boolean;
     canAddEventTrigger?: boolean;
-    canAddTaskTrigger?: boolean;
 };
 
 export function getAgentNodeUsages(node: FlowNode): AgentUsage[] {
@@ -97,27 +96,16 @@ export function durableChannelSenders(usages: AgentUsage[], channel: string): Ag
     return usages.filter((usage) => usage.channel === channel);
 }
 
-// A human task's rows are keyed like an event channel, so its lane reuses the event lane's rows.
-export const humanTaskLane = (name: string): string => agentTaskKey({ kind: "humanTask", name });
-
-export function durableLaneKeys(humanTasks: { name: string }[], events: { name: string }[]): string[] {
-    return [...humanTasks.map((task) => humanTaskLane(task.name)), ...events.map((event) => event.name)];
-}
-
-export function durableHasSenders(lanes: string[], usages: AgentUsage[]): boolean {
-    return lanes.some((lane) => durableChannelSenders(usages, lane).length > 0);
+export function durableHasSenders(events: { name: string }[], usages: AgentUsage[]): boolean {
+    return events.some((event) => durableChannelSenders(usages, event.name).length > 0);
 }
 
 export function durableChannelRows(usages: AgentUsage[], channel: string, canAddTrigger: boolean): number {
     return durableUsageRowCount(durableChannelSenders(usages, channel)) + (canAddTrigger ? 1 : 0);
 }
 
-export function durableLeftSenders(humanTasks: { name: string }[], events: { name: string }[], usages: AgentUsage[],
-    canAddEventTrigger = false, canAddTaskTrigger = false): number[] {
-    return [
-        ...humanTasks.map((task) => durableChannelRows(usages, humanTaskLane(task.name), canAddTaskTrigger)),
-        ...events.map((event) => durableChannelRows(usages, event.name, canAddEventTrigger)),
-    ];
+export function durableLeftSenders(humanTasks: number, events: { name: string }[], usages: AgentUsage[], canAddTrigger = false): number[] {
+    return [...Array<number>(humanTasks).fill(0), ...events.map((event) => durableChannelRows(usages, event.name, canAddTrigger))];
 }
 
 export function durableUsageRowCount(usages: AgentUsage[]): number {
@@ -135,10 +123,6 @@ export function durableLeftColumnWidth(sideColumnWidth: number, triggerRows: num
 
 export function canAddTrigger(options?: AgentUsageOptions): boolean {
     return Boolean(options?.canAddTrigger);
-}
-
-export function canAddTaskTrigger(options?: AgentUsageOptions): boolean {
-    return Boolean(options?.canAddTaskTrigger);
 }
 
 export function canAddEventTrigger(options?: AgentUsageOptions): boolean {

@@ -210,8 +210,6 @@ export type CDFunction = {
     invalidWorkflowSendData?: string[];
     agentCalls?: CDAgentCall[];
     graphqlField?: CDGraphqlField;
-    // Durable agent lanes ("humanTask:NAME", "review:NAME") the function completes tasks for, by agent uuid.
-    workflowTaskHandlers?: Record<string, string[]>;
 };
 
 export type CDResourceFunction = {
@@ -224,5 +222,4 @@ export type CDResourceFunction = {
     invalidWorkflowSendData?: string[];
     agentCalls?: CDAgentCall[];
     graphqlField?: CDGraphqlField;
-    workflowTaskHandlers?: Record<string, string[]>;
 };

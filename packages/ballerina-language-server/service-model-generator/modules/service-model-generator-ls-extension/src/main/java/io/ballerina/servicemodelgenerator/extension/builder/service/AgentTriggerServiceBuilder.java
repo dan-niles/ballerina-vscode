@@ -136,9 +136,6 @@ public class AgentTriggerServiceBuilder extends SchemaDrivenServiceBuilder {
         if (context.isEventTrigger()) {
             addEventChannelValues(initModel, context);
         }
-        if (context.isTaskTrigger()) {
-            initModel.addProperty(AgentTriggerContext.AGENT_TASK_PROPERTY, hiddenValue(context.agentTask()));
-        }
         channel.ifPresent(c -> {
             c.additionalProperties(context).forEach(initModel::addProperty);
             c.customizeInitModel(initModel, triggerModelFor(initModel).orElse(null));

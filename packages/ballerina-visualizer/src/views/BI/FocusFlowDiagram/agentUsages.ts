@@ -412,7 +412,7 @@ export function findAgentUsages(
 }
 
 
-type DurableCaller = { workflows?: string[]; workflowSendData?: Record<string, string[]>; workflowTaskHandlers?: Record<string, string[]> };
+type DurableCaller = { workflows?: string[]; workflowSendData?: Record<string, string[]> };
 
 export function findAgentWorkflow(model: CDModel, agent: AgentRef): CDWorkflow | undefined {
     const workflows = model.workflows ?? [];
@@ -425,9 +425,7 @@ export function findAgentWorkflow(model: CDModel, agent: AgentRef): CDWorkflow |
 
 function durableRows(fn: DurableCaller, uuid: string, row: AgentUsage): AgentUsage[] {
     const runs = fn.workflows?.includes(uuid) ? [row] : [];
-    // A human task or review lane is keyed like an event channel ("humanTask:NAME"), so it reuses the event rows.
-    const channels = [...(fn.workflowSendData?.[uuid] ?? []), ...(fn.workflowTaskHandlers?.[uuid] ?? [])];
-    const sends = channels.map((channel): AgentUsage => ({ ...row, channel, tryIt: undefined }));
+    const sends = (fn.workflowSendData?.[uuid] ?? []).map((channel): AgentUsage => ({ ...row, channel, tryIt: undefined }));
     return [...runs, ...sends];
 }
 
@@ -459,8 +457,7 @@ export function findDurableAgentUsages(model: CDModel, agent: AgentRef, triggerS
     if (!uuid) {
         return [];
     }
-    const touches = (fn: DurableCaller) => Boolean(fn.workflows?.includes(uuid) || fn.workflowSendData?.[uuid]?.length
-        || fn.workflowTaskHandlers?.[uuid]?.length);
+    const touches = (fn: DurableCaller) => Boolean(fn.workflows?.includes(uuid) || fn.workflowSendData?.[uuid]?.length);
     const services = (model.services ?? [])
         .filter((service) => !isGeneratedChatService(service.location?.filePath))
         .filter((service) => [...(service.resourceFunctions ?? []), ...(service.remoteFunctions ?? []), ...scheduledRunFunctions(service)]

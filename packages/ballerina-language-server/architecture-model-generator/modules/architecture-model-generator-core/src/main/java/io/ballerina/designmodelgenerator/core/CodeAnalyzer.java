@@ -40,7 +40,6 @@ import io.ballerina.compiler.api.symbols.VariableSymbol;
 import io.ballerina.compiler.api.values.ConstantValue;
 import io.ballerina.compiler.syntax.tree.AssignmentStatementNode;
 import io.ballerina.compiler.syntax.tree.BasicLiteralNode;
-import io.ballerina.compiler.syntax.tree.BinaryExpressionNode;
 import io.ballerina.compiler.syntax.tree.BlockStatementNode;
 import io.ballerina.compiler.syntax.tree.CheckExpressionNode;
 import io.ballerina.compiler.syntax.tree.ClassDefinitionNode;
@@ -159,11 +158,6 @@ public class CodeAnalyzer extends NodeVisitor {
     private static final String AGENT_SEND_DATA_METHOD = "sendData";
     private static final String AGENT_SEND_DATA_NAME_ARG = "eventName";
     private static final Set<String> AGENT_START_METHODS = Set.of("run", "runWithId");
-    private static final String MANAGEMENT_MODULE = "workflow.management";
-    private static final Set<String> HUMAN_TASK_APIS = Set.of("completeHumanTask", "listPendingHumanTasks",
-            "getHumanTaskInfo");
-    private static final Set<String> REVIEW_APIS = Set.of("completeReviewActivity", "listPendingReviewActivities",
-            "getReviewActivityInfo");
     private static final int SEND_DATA_NAME_ARG_INDEX = 2;
     private static final Map<String, String> BUILTIN_ACTIVITY_LABELS = Map.of(
             Constants.Workflow.BUILTIN_REST_FUNCTION, Constants.Workflow.BUILTIN_REST_LABEL,
@@ -374,7 +368,6 @@ public class CodeAnalyzer extends NodeVisitor {
     public void visit(FunctionCallExpressionNode functionCallExpressionNode) {
         if (functionCallExpressionNode.functionName() instanceof QualifiedNameReferenceNode qualifiedName) {
             handleWorkflowCall(qualifiedName, functionCallExpressionNode);
-            recordTaskApiCall(qualifiedName);
             functionCallExpressionNode.arguments().forEach(arg -> arg.accept(this));
             return;
         }
@@ -384,50 +377,6 @@ public class CodeAnalyzer extends NodeVisitor {
             recordHelperCall(functionName, false, functionCallExpressionNode);
         }
         functionCallExpressionNode.arguments().forEach(arg -> arg.accept(this));
-    }
-
-    private void recordTaskApiCall(QualifiedNameReferenceNode qualifiedName) {
-        if (this.currentFunctionModel == null) {
-            return;
-        }
-        String name = qualifiedName.identifier().text();
-        String api = HUMAN_TASK_APIS.contains(name) ? DesignModelGenerator.HUMAN_TASK_LANE
-                : REVIEW_APIS.contains(name) ? DesignModelGenerator.REVIEW_LANE : null;
-        if (api != null && semanticModel.symbol(qualifiedName).flatMap(Symbol::getModule)
-                .filter(module -> MANAGEMENT_MODULE.equals(module.id().moduleName())
-                        && "ballerina".equals(module.id().orgName()))
-                .isPresent()) {
-            this.currentFunctionModel.taskApis.add(api);
-        }
-    }
-
-    // `task.taskName != "approve"` names the human task a handler serves; `activityName` names a reviewed tool.
-    @Override
-    public void visit(BinaryExpressionNode binaryExpressionNode) {
-        if (this.currentFunctionModel != null && isEquality(binaryExpressionNode.operator().kind())) {
-            recordComparedName(binaryExpressionNode.lhsExpr(), binaryExpressionNode.rhsExpr());
-            recordComparedName(binaryExpressionNode.rhsExpr(), binaryExpressionNode.lhsExpr());
-        }
-        binaryExpressionNode.lhsExpr().accept(this);
-        binaryExpressionNode.rhsExpr().accept(this);
-    }
-
-    private static boolean isEquality(SyntaxKind kind) {
-        return kind == SyntaxKind.DOUBLE_EQUAL_TOKEN || kind == SyntaxKind.NOT_EQUAL_TOKEN;
-    }
-
-    private void recordComparedName(Node field, Node literal) {
-        if (!(field instanceof FieldAccessExpressionNode access) || !(literal instanceof BasicLiteralNode text)
-                || text.kind() != SyntaxKind.STRING_LITERAL) {
-            return;
-        }
-        String value = text.literalToken().text();
-        String name = value.substring(1, value.length() - 1);
-        switch (access.fieldName().toSourceCode().trim()) {
-            case "taskName" -> this.currentFunctionModel.comparedTaskNames.add(name);
-            case "activityName" -> this.currentFunctionModel.comparedActivityNames.add(name);
-            default -> { }
-        }
     }
 
     private void recordHelperCall(String name, boolean method, Node callNode) {
@@ -578,7 +527,6 @@ public class CodeAnalyzer extends NodeVisitor {
         if (!WorkflowUtil.isDurableAgentVariable(targetSymbol.get())) {
             return;
         }
-        this.currentFunctionModel.calledAgents.add(agent.getUuid());
         // agent.sendData(id, "channel", data): correlate with the declared event channel so the
         // overview draws the edge into the channel's in-port, like workflow:sendData does.
         String methodName = methodCallExpressionNode.methodName().toSourceCode().trim();

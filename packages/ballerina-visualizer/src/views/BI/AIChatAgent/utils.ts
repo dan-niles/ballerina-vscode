@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import { AgentEventChannel, AgentKind, AgentTask, AgentToolData, AgentTriggerEdit, SCHEDULE_MODULE, AvailableNode, BISearchRequest, BISearchResponse, Category, CodeData, ConfigVariable, DIRECTORY_MAP, ELineRange, EVENT_TYPE, Flow, FlowNode, GET_DEFAULT_MODEL_PROVIDER, isAgentDeclarationNode, isSamePath, LinePosition, LineRange, MACHINE_VIEW, NodeKind, NodeMetadata, NodePosition, ProjectStructureArtifactResponse, Property, SearchKind, SearchNodesQuery, ToolData, ToolParameters, VisualizerLocation, AgentUsage, triggerScopeNoun } from "@wso2/ballerina-core";
+import { AgentEventChannel, AgentKind, AgentToolData, AgentTriggerEdit, SCHEDULE_MODULE, AvailableNode, BISearchRequest, BISearchResponse, Category, CodeData, ConfigVariable, DIRECTORY_MAP, ELineRange, EVENT_TYPE, Flow, FlowNode, GET_DEFAULT_MODEL_PROVIDER, isAgentDeclarationNode, isSamePath, LinePosition, LineRange, MACHINE_VIEW, NodeKind, NodeMetadata, NodePosition, ProjectStructureArtifactResponse, Property, SearchKind, SearchNodesQuery, ToolData, ToolParameters, VisualizerLocation, AgentUsage, triggerScopeNoun } from "@wso2/ballerina-core";
 import { BallerinaRpcClient } from "@wso2/ballerina-rpc-client";
 import { deleteComponentAt, removeAgentTrigger, type TriggerDeletionChoice } from "../FocusFlowDiagram/agentUsages";
 import { findDurableAgentBox } from "../FlowDiagram/durableAgentUsages";
@@ -667,15 +667,6 @@ export const startAddDurableEventTrigger = (node: FlowNode, event: ToolData, rpc
     });
 };
 
-export const startAddDurableTaskTrigger = (node: FlowNode, task: AgentTask, rpcClient: BallerinaRpcClient) => {
-    const agentVarName = agentVarNameOf(node);
-    if (!agentVarName || !task?.name) {
-        console.error("Cannot add a task trigger: missing agent variable name or task");
-        return;
-    }
-    openAddAgentTrigger(rpcClient, agentVarName, "ballerina", "durable", undefined, undefined, task);
-};
-
 export const agentVarNameOf = (node: FlowNode): string => {
     if (agentKindOf(node) === "durable") {
         const agentName = (node.metadata?.data as { agentName?: string } | undefined)?.agentName;
@@ -695,15 +686,14 @@ export const openAddAgentTrigger = (
     agentOrgName?: string,
     agentKind?: AgentKind,
     agentEvent?: AgentEventChannel,
-    editTrigger?: AgentTriggerEdit,
-    agentTask?: AgentTask
+    editTrigger?: AgentTriggerEdit
 ) => {
     void rpcClient.getVisualizerRpcClient().openView({
         type: EVENT_TYPE.OPEN_VIEW,
         isPopup: true,
         location: {
             view: MACHINE_VIEW.BIAddAgentTrigger,
-            artifactInfo: { agentName, agentOrgName, agentKind, agentEvent, agentTask, editTrigger },
+            artifactInfo: { agentName, agentOrgName, agentKind, agentEvent, editTrigger },
         },
     });
 };

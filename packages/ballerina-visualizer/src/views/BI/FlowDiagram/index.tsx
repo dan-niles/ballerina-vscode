@@ -20,7 +20,7 @@ import { capabilityValueText, seedCapabilityValue, SeedableProperty, showActivit
 import { MutableRefObject, SyntheticEvent, useContext, useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { useRpcContext } from "@wso2/ballerina-rpc-client";
 import styled from "@emotion/styled";
-import { confirmTriggerRemoval, drawToolEdits, goToAgent, keepIf, removeQuotes, searchAiComponents, serializeAgentToolsEdit, settleEntry, startAddAgentTrigger, startAddDurableEventTrigger, startAddDurableTaskTrigger, startAgentChat, withUndoGroup } from "../AIChatAgent/utils";
+import { confirmTriggerRemoval, drawToolEdits, goToAgent, keepIf, removeQuotes, searchAiComponents, serializeAgentToolsEdit, settleEntry, startAddAgentTrigger, startAddDurableEventTrigger, startAgentChat, withUndoGroup } from "../AIChatAgent/utils";
 import { DIAGRAM_REFRESH_DEBOUNCE_MS } from "../diagramRefreshDebounce";
 import { MemoizedDiagram } from "@wso2/bi-diagram";
 import {
@@ -45,7 +45,6 @@ import {
     FunctionSearchPagination,
     BISearchResponse,
     DIRECTORY_MAP,
-    AgentTask,
     UpdatedArtifactsResponse,
     ParentMetadata,
     NodeMetadata,
@@ -4568,7 +4567,6 @@ export function BIFlowDiagram(props: BIFlowDiagramProps) {
                 onAddEvent: handleOnAddDurableEvent,
                 onAddTrigger: agentOnlyView ? (node: FlowNode) => startAddAgentTrigger(node, rpcClient) : agentEditor.diagramCallbacks.onAddTrigger,
                 onAddEventTrigger: agentOnlyView ? (node: FlowNode, event: ToolData) => startAddDurableEventTrigger(node, event, rpcClient) : undefined,
-                onAddTaskTrigger: agentOnlyView ? (node: FlowNode, task: AgentTask) => startAddDurableTaskTrigger(node, task, rpcClient) : undefined,
                 onEditCapability: handleOnEditDurableCapability,
                 onDeleteCapability: handleOnDeleteDurableCapability,
                 onDeleteTrigger: agentOnlyView ? handleOnDeleteDurableTrigger : agentEditor.diagramCallbacks.onDeleteTrigger,

@@ -680,7 +680,6 @@ const MainPanel = () => {
                                     agentOrgName={value?.artifactInfo.agentOrgName}
                                     agentKind={value?.artifactInfo.agentKind}
                                     agentEvent={value?.artifactInfo.agentEvent}
-                                    agentTask={value?.artifactInfo.agentTask}
                                 />
                             );
                             break;

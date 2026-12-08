@@ -16,7 +16,7 @@
  * under the License.
  */
 
-import { AgentTask, AgentUsage } from "@wso2/ballerina-core";
+import { AgentUsage } from "@wso2/ballerina-core";
 import { FlowNode, ToolData } from "../utils/types";
 
 /** Editing capabilities exposed by a host that renders an agent node. */
@@ -36,8 +36,6 @@ export interface AgentNodeActions {
     onChatWithAgent?: (node: FlowNode) => void;
     onAddTrigger?: (node: FlowNode) => void;
     onAddEventTrigger?: (node: FlowNode, event: ToolData) => void;
-    // Adds an endpoint that completes a human task, or decides the reviews of a capability that needs one.
-    onAddTaskTrigger?: (node: FlowNode, task: AgentTask) => void;
     onDeleteTrigger?: (usage: AgentUsage, node: FlowNode) => void;
     onEditTrigger?: (usage: AgentUsage, node: FlowNode) => void;
     onTryTrigger?: (usage: AgentUsage, node: FlowNode) => void;

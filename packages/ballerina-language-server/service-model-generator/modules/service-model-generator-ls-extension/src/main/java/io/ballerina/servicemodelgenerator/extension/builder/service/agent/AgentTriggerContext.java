@@ -57,8 +57,6 @@ public record AgentTriggerContext(String emitAlias, String listenerVarName, Stri
     public static final String CHAT_CHANNEL = "chat";
     public static final String EVENT_CHANNEL_PROPERTY = "eventChannel";
     public static final String EVENT_RESPONSE_PROPERTY = "eventResponse";
-    /** The lane a task trigger serves: {@code humanTask:NAME} or {@code review:NAME}. */
-    public static final String AGENT_TASK_PROPERTY = "agentTask";
     /** The agent's declared {@code inputType}, read from its declaration when the source is generated. */
     public static final String AGENT_INPUT_TYPE = "agentInputType";
     // The declared type of the payload field that carries the instance ID; empty when the record lacks the field.
@@ -122,10 +120,6 @@ public record AgentTriggerContext(String emitAlias, String listenerVarName, Stri
 
     public boolean isDurable() {
         return DURABLE_KIND.equals(agentKind);
-    }
-
-    public boolean isTaskTrigger() {
-        return isDurable() && !formValue(AGENT_TASK_PROPERTY).isBlank();
     }
 
     public boolean isEventTrigger() {

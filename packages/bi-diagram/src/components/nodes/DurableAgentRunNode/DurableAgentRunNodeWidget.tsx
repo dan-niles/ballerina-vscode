@@ -34,6 +34,7 @@ import {
     LABEL_HEIGHT,
     LABEL_WIDTH,
     LINK_COLOR,
+    CANVAS_BG_COLOR,
     NODE_BG_COLOR,
     NODE_BG_HOVER_COLOR,
     NODE_HOVER_GLOW,
@@ -70,8 +71,6 @@ import {
     durableAgentBoxHeight,
     durableBottomTileY,
     durableChannelSenders,
-    durableLaneKeys,
-    humanTaskLane,
     durableHasSenders,
     durableLeftCircleTop,
     durableLeftSenders,
@@ -80,7 +79,6 @@ import {
     durableUsageColumn,
     getDurableAgentUsages,
 } from "../AgentWidget/agentNodeLayout";
-import type { AgentNodeActions } from "../../AgentNodeActions";
 
 export namespace NodeStyles {
     export const Node = styled.div<{ readOnly: boolean }>`
@@ -568,31 +566,21 @@ function durableTriggerHost(
     };
 }
 
-// A data event lane adds an endpoint that sends data; a human task lane adds one that completes the task.
-function durableLaneTriggerHost(
-    agentNode: Pick<AgentNodeActions, "onAddEventTrigger" | "onAddTaskTrigger"> | undefined,
+function durableEventTriggerHost(
+    agentNode: { onAddEventTrigger?: (node: FlowNode, event: ToolData) => void } | undefined,
     isAgentReference: boolean,
     readOnly: boolean,
     node: FlowNode
-): { eventOffered: boolean; taskOffered: boolean; addFor: (item: CapabilityItem) => (() => void) | undefined } {
-    const onAddEventTrigger = !isAgentReference ? agentNode?.onAddEventTrigger : undefined;
-    const onAddTaskTrigger = !isAgentReference ? agentNode?.onAddTaskTrigger : undefined;
-    const addFor = (item: CapabilityItem): (() => void) | undefined => {
-        if (item.kind === "event" && onAddEventTrigger) {
-            return () => !readOnly && onAddEventTrigger(node, item.data);
+): { offered: boolean; addFor: (item: CapabilityItem) => (() => void) | undefined } {
+    const onAddEventTrigger = agentNode?.onAddEventTrigger;
+    const offered = onAddEventTrigger !== undefined && !isAgentReference;
+    const add = (item: CapabilityItem) => () => {
+        if (!readOnly) {
+            onAddEventTrigger(node, item.data);
         }
-        if (item.kind === "humanTask" && onAddTaskTrigger) {
-            const completionType = (item.data as AgentCapability).values?.resultType;
-            return () => !readOnly && onAddTaskTrigger(node, { kind: "humanTask", name: item.data.name, completionType });
-        }
-        return undefined;
     };
-    return { eventOffered: Boolean(onAddEventTrigger), taskOffered: Boolean(onAddTaskTrigger), addFor };
+    return { offered, addFor: (item) => (offered ? add(item) : undefined) };
 }
-
-const laneTriggerTitle = (item: CapabilityItem) => item.kind === "humanTask"
-    ? `Add an endpoint that completes ${item.data.name} tasks of a running instance`
-    : `Add an endpoint that sends data on ${item.data.name} to a running instance`;
 
 function UsageRows({ column, boxEdgeX, codedata, markerId, readOnly, entering, onOpen, onAddTrigger, onMenu }: UsageRowsProps) {
     return (
@@ -633,7 +621,6 @@ function UsageRows({ column, boxEdgeX, codedata, markerId, readOnly, entering, o
 
 interface ChannelSendersProps {
     channel: string;
-    title: string;
     senders: AgentUsage[];
     circleOffset: number;
     circleEdgeX: number;
@@ -678,7 +665,7 @@ const CapabilityLabel = styled.div`
 const SENDER_TRUNK_X = USAGE_SQUARE_X + 57;
 const SENDER_TILE_CENTER_Y = 11;
 
-function ChannelSenders({ channel, title, senders, circleOffset, circleEdgeX, codedata, markerId, entering, readOnly, onOpen, onAddTrigger, onMenu }: ChannelSendersProps) {
+function ChannelSenders({ channel, senders, circleOffset, circleEdgeX, codedata, markerId, entering, readOnly, onOpen, onAddTrigger, onMenu }: ChannelSendersProps) {
     const visible = senders.slice(0, AGENT_USAGE_ROW_LIMIT);
     const hidden = senders.length - visible.length;
     const rows = visible.length + (hidden > 0 ? 1 : 0);
@@ -718,7 +705,7 @@ function ChannelSenders({ channel, title, senders, circleOffset, circleEdgeX, co
                     y={tileY}
                     side="left"
                     label="Add Trigger"
-                    title={title}
+                    title={`Add an endpoint that sends data on ${channel} to a running instance`}
                     onClick={onAddTrigger}
                     readOnly={readOnly}
                 />
@@ -989,19 +976,11 @@ export function DurableAgentRunNodeWidget(props: DurableAgentRunNodeWidgetProps)
         return () => agentNode.goToTool({ name: functionName } as ToolData, model.node);
     };
 
-    // A review names the function the agent calls, which a capability declared by name records in its values.
-    const capabilityName = (item: CapabilityItem) => item.data.values?.[item.kind] ?? item.data.name;
-
     const capabilityMenu = (item: CapabilityItem): RowMenuOpener => {
         const openFlow = flowOpener(item);
         return openRowMenu([
             ...(item.kind !== "tool" ? [{ id: "edit", label: "Edit", onClick: () => editCapability(item) }] : []),
             ...(openFlow ? [{ id: "view", label: "View", onClick: openFlow }] : []),
-            ...(isApprovalGated(item) && agentNode?.onAddTaskTrigger && !isAgentReference ? [{
-                id: "addReviewTrigger",
-                label: "Add Review Trigger",
-                onClick: () => agentNode.onAddTaskTrigger(model.node, { kind: "review", name: capabilityName(item) }),
-            }] : []),
             ...(agentNode?.onDeleteCapability ? [{
                 id: "delete",
                 label: "Delete",
@@ -1100,13 +1079,10 @@ export function DurableAgentRunNodeWidget(props: DurableAgentRunNodeWidgetProps)
     const triggerHost = durableTriggerHost(agentNode, isAgentReference, readOnly, model.node);
     const usages = getDurableAgentUsages(model.node);
     const usageColumn = durableUsageColumn(durableRunUsages(usages), triggerHost.canAddTrigger);
-    const laneOf = (item: CapabilityItem) => (item.kind === "humanTask" ? humanTaskLane(item.data.name) : item.data.name);
-    const sendersOf = (item: CapabilityItem): AgentUsage[] => durableChannelSenders(usages, laneOf(item));
-    const laneTriggerHost = durableLaneTriggerHost(agentNode, isAgentReference, readOnly, model.node);
-    const leftSenders = durableLeftSenders(declaredHumanTasks, declaredEvents, usages, laneTriggerHost.eventOffered,
-        laneTriggerHost.taskOffered);
-    const senderShift = durableHasSenders(durableLaneKeys(declaredHumanTasks, declaredEvents), usages)
-        ? DURABLE_SENDER_COLUMN_WIDTH : 0;
+    const sendersOf = (item: CapabilityItem): AgentUsage[] => (item.kind === "event" ? durableChannelSenders(usages, item.data.name) : []);
+    const eventTriggerHost = durableEventTriggerHost(agentNode, isAgentReference, readOnly, model.node);
+    const leftSenders = durableLeftSenders(declaredHumanTasks.length, declaredEvents, usages, eventTriggerHost.offered);
+    const senderShift = durableHasSenders(declaredEvents, usages) ? DURABLE_SENDER_COLUMN_WIDTH : 0;
     const columnShift = usageColumn.shift + senderShift;
     const leftSvgWidth = LEFT_SVG_WIDTH + columnShift;
     const rows = durableBoxRows(usageColumn.triggerRows, leftSenders, rightItems.length, !isAgentReference);
@@ -1412,8 +1388,7 @@ export function DurableAgentRunNodeWidget(props: DurableAgentRunNodeWidgetProps)
                         return (
                             <g key={`senders-${item.data.name}`} transform={`translate(0, ${durableLeftCircleTop(rows, index, containerHeight)})`}>
                                 <ChannelSenders
-                                    channel={laneOf(item)}
-                                    title={laneTriggerTitle(item)}
+                                    channel={item.data.name}
                                     senders={sendersOf(item)}
                                     circleOffset={durableSlotCircleOffset(rows.leftSenders[index])}
                                     circleEdgeX={columnShift + LEFT_CIRCLE_EDGE_X}
@@ -1422,7 +1397,7 @@ export function DurableAgentRunNodeWidget(props: DurableAgentRunNodeWidgetProps)
                                     entering={enteringUsages}
                                     readOnly={readOnly}
                                     onOpen={openUsage}
-                                    onAddTrigger={laneTriggerHost.addFor(item)}
+                                    onAddTrigger={eventTriggerHost.addFor(item)}
                                     onMenu={rowTriggerMenu}
                                 />
                             </g>
@@ -1478,6 +1453,7 @@ export function DurableAgentRunNodeWidget(props: DurableAgentRunNodeWidgetProps)
                                         fontSize={hasSenders ? "12px" : "14px"}
                                         fontFamily="GilmerRegular"
                                         dominantBaseline="middle"
+                                        style={hasSenders ? { paintOrder: "stroke", stroke: CANVAS_BG_COLOR, strokeWidth: 6, strokeLinejoin: "round" } : undefined}
                                     >
                                         {itemName.length > 20 ? `${itemName.slice(0, 20)}...` : itemName}
                                         <title>{itemName}</title>

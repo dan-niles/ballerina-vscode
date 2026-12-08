@@ -320,9 +320,6 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
 
     @Override
     public Map<String, Value> additionalProperties(GetServiceInitModelContext context) {
-        if (context.isTaskTrigger()) {
-            return DurableTaskResources.fields(context.agentTask());
-        }
         if (context.isEventTrigger()) {
             return DurableHttpResources.eventFields();
         }
@@ -337,9 +334,6 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
     @Override
     public List<String> imports(Map<String, String> formValues) {
         boolean durable = AgentTriggerContext.DURABLE_KIND.equals(formValues.get("agentKind"));
-        if (durable && !formValues.getOrDefault(AgentTriggerContext.AGENT_TASK_PROPERTY, "").isBlank()) {
-            return List.of(DurableHttpResources.WORKFLOW_MODULE, DurableHttpResources.MANAGEMENT_MODULE);
-        }
         boolean durableStart = durable
                 && formValues.getOrDefault(AgentTriggerContext.EVENT_CHANNEL_PROPERTY, "").isBlank();
         return durableStart ? DurableHttpResources.startImports(formValues) : imports();
@@ -403,11 +397,6 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
 
     private static String resource(AgentTriggerContext context) {
         Function shaped = context.initForm().getResource();
-        if (context.isTaskTrigger()) {
-            return taskResources(context, shaped).stream()
-                    .map(resource -> AgentTriggerChannel.indent(resource.source()))
-                    .collect(Collectors.joining(NEW_LINE + NEW_LINE));
-        }
         if (context.isEventTrigger()) {
             return eventResource(context, shaped);
         }
@@ -423,9 +412,6 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
 
     private static List<String> generatedSignatures(AgentTriggerContext context) {
         Function shaped = context.initForm().getResource();
-        if (context.isTaskTrigger()) {
-            return taskResources(context, shaped).stream().map(resource -> unescape(resource.signature())).toList();
-        }
         if (context.isDurable() && !context.isEventTrigger()) {
             return durableResources(context, shaped).stream()
                     .map(resource -> unescape(resource.signature()))
@@ -454,14 +440,6 @@ public class HttpAgentTriggerChannel implements AgentTriggerChannel {
 
     private static boolean hasTypedInput(AgentTriggerContext context, String payload) {
         return payload != null && !context.formValue(AgentTriggerContext.AGENT_INPUT_TYPE).isBlank();
-    }
-
-    private static List<DurableHttpResources.Resource> taskResources(AgentTriggerContext context, Function shaped) {
-        String agentTask = context.formValue(AgentTriggerContext.AGENT_TASK_PROPERTY);
-        return DurableTaskResources.resources(context, shaped == null ? "post" : accessor(shaped),
-                shaped == null ? DurableTaskResources.defaultPath(agentTask) : resourcePath(shaped),
-                shaped == null ? DurableTaskResources.defaultParameters(agentTask)
-                        : signatureParameters(context, shaped), shaped);
     }
 
     static String payloadName(Function shaped) {

@@ -36,21 +36,11 @@ package io.ballerina.servicemodelgenerator.extension.model.request;
  * @param agentKind         {@code "durable"} for a {@code workflow:DurableAgent}, else {@code null}
  * @param eventChannel      the data-event channel an event trigger sends on, or {@code null}
  * @param eventResponse     the declared type of an event trigger's response, or {@code null}
- * @param agentTask         the human task or tool review a task trigger completes ({@code humanTask:NAME} or
- *                          {@code review:NAME}), or {@code null}
  */
 public record ServiceModelRequest(String filePath, String orgName, String pkgName, String moduleName,
                                   String listenerName, String version, boolean isLocalRepository,
                                   String agentName, String agentOrgName, String agentKind,
-                                  String eventChannel, String eventResponse, String agentTask) {
-
-    public ServiceModelRequest(String filePath, String orgName, String pkgName, String moduleName,
-                               String listenerName, String version, boolean isLocalRepository,
-                               String agentName, String agentOrgName, String agentKind,
-                               String eventChannel, String eventResponse) {
-        this(filePath, orgName, pkgName, moduleName, listenerName, version, isLocalRepository, agentName,
-                agentOrgName, agentKind, eventChannel, eventResponse, null);
-    }
+                                  String eventChannel, String eventResponse) {
 
     public ServiceModelRequest(String filePath, String orgName, String pkgName, String moduleName,
                                String listenerName, String version, boolean isLocalRepository,
@@ -87,6 +77,6 @@ public record ServiceModelRequest(String filePath, String orgName, String pkgNam
 
     public ServiceModelRequest withVersion(String newVersion) {
         return new ServiceModelRequest(filePath, orgName, pkgName, moduleName, listenerName, newVersion,
-                isLocalRepository, agentName, agentOrgName, agentKind, eventChannel, eventResponse, agentTask);
+                isLocalRepository, agentName, agentOrgName, agentKind, eventChannel, eventResponse);
     }
 }
